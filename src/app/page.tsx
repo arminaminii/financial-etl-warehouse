@@ -16,8 +16,6 @@ export default function Home() {
 
   return (
     <div className="bg-gray-50 text-gray-800 min-h-screen flex flex-col" dir="rtl" style={{ fontFamily: "'Vazirmatn', system-ui, sans-serif" }}>
-      <link href="https://fonts.googleapis.com/css2?family=Vazirmatn:wght@300;400;500;600;700;800&display=swap" rel="stylesheet" />
-
       {/* ===== NAVBAR ===== */}
       <nav className="bg-white border-b border-gray-200 sticky top-0 z-50 backdrop-blur-sm bg-white/95">
         <div className="max-w-7xl mx-auto px-4">
