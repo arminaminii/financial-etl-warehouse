@@ -1,0 +1,8 @@
+{
+  "name": "django-service",
+  "version": "1.0.0",
+  "scripts": {
+    "dev": "cd /home/z/django-website && python3 manage.py runserver 0.0.0.0:8001",
+    "start": "cd /home/z/django-website && python3 manage.py runserver 0.0.0.0:8001"
+  }
+}
