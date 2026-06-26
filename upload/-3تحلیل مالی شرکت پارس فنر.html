@@ -1,0 +1,590 @@
+<!DOCTYPE html>
+<html lang="fa" dir="rtl">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>ترمینال تحلیل مالی پیشرفته | پارس فنر</title>
+    
+    <!-- کتابخانه‌های ضروری -->
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.rtl.min.css">
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.1/font/bootstrap-icons.css">
+    <!-- فونت وزیر -->
+    <link href="https://cdn.jsdelivr.net/gh/rastikerdar/vazirmatn@v33.003/Vazirmatn-font-face.css" rel="stylesheet" type="text/css" />
+    <!-- موتورهای نمودار -->
+    <script src="https://cdn.jsdelivr.net/npm/apexcharts"></script>
+    <script src="https://cdn.plot.ly/plotly-2.27.0.min.js"></script>
+
+    <style>
+        :root {
+            /* --- پالت رنگی سازمانی (Deep Navy Financial Theme) --- */
+            --bg-app: #0b1120;        /* پس‌زمینه اصلی */
+            --bg-sidebar: #020617;    /* سایدبار */
+            --bg-card: #1e293b;       /* کارت‌ها */
+            --bg-header: #334155;     /* هدر کارت */
+            --border: #334155;        /* رنگ مرزها */
+            
+            /* --- تایپوگرافی (کنتراست بالا) --- */
+            --text-main: #f8fafc;     /* سفید خالص */
+            --text-sub: #94a3b8;      /* خاکستری روشن */
+            
+            /* --- رنگ‌های داده (Data Colors) --- */
+            --c-blue: #38bdf8;        /* درآمد/دارایی */
+            --c-green: #34d399;       /* سود/مثبت */
+            --c-red: #f87171;         /* هزینه/منفی */
+            --c-yellow: #fbbf24;      /* هشدار/بدهی */
+            --c-purple: #a78bfa;      /* نسبت‌ها */
+            --c-orange: #fb923c;      /* عملیاتی */
+        }
+
+        body {
+            background-color: var(--bg-app);
+            color: var(--text-main);
+            font-family: 'Vazirmatn', sans-serif;
+            font-size: 0.85rem; /* فونت ریزتر و متراکم‌تر */
+            overflow-x: hidden;
+            margin: 0;
+        }
+
+        /* --- تنظیمات عمومی --- */
+        h1, h2, h3, h4, h5 { color: var(--text-main) !important; font-weight: 800; letter-spacing: -0.5px; }
+        .text-muted { color: var(--text-sub) !important; }
+        
+        /* اسکرول بار سفارشی */
+        ::-webkit-scrollbar { width: 6px; }
+        ::-webkit-scrollbar-track { background: var(--bg-app); }
+        ::-webkit-scrollbar-thumb { background: #475569; border-radius: 3px; }
+
+        /* --- سایدبار --- */
+        .sidebar {
+            width: 240px;
+            height: 100vh;
+            position: fixed;
+            right: 0;
+            top: 0;
+            background: var(--bg-sidebar);
+            border-left: 1px solid var(--border);
+            z-index: 1000;
+            padding: 15px;
+            overflow-y: auto;
+        }
+
+        .nav-btn {
+            width: 100%;
+            padding: 10px 15px;
+            margin-bottom: 4px;
+            background: transparent;
+            border: 1px solid transparent;
+            color: var(--text-sub);
+            text-align: right;
+            border-radius: 6px;
+            transition: 0.2s;
+            font-size: 0.9rem;
+            display: flex;
+            align-items: center;
+        }
+        .nav-btn:hover { background: rgba(255,255,255,0.05); color: #fff; }
+        .nav-btn.active { background: rgba(56, 189, 248, 0.15); color: var(--c-blue); border-right: 3px solid var(--c-blue); font-weight: bold; }
+        .nav-btn i { margin-left: 10px; width: 20px; text-align: center; }
+
+        /* --- محتوای اصلی --- */
+        .main-wrapper { margin-right: 240px; padding: 20px; min-height: 100vh; }
+
+        /* --- کارت‌ها (Dense Layout) --- */
+        .bi-card {
+            background: var(--bg-card);
+            border: 1px solid var(--border);
+            border-radius: 8px;
+            display: flex;
+            flex-direction: column;
+            height: 100%;
+            overflow: hidden;
+            box-shadow: 0 4px 6px rgba(0,0,0,0.3);
+        }
+        
+        .bi-card-header {
+            padding: 10px 15px;
+            background: rgba(255,255,255,0.03);
+            border-bottom: 1px solid var(--border);
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+        }
+        .bi-card-title { margin: 0; font-size: 0.95rem; font-weight: 700; color: var(--text-main); }
+        .bi-card-body { padding: 15px; flex-grow: 1; position: relative; }
+
+        /* --- KPI Widgets --- */
+        .kpi-micro {
+            background: #1e293b;
+            border: 1px solid var(--border);
+            border-radius: 8px;
+            padding: 15px;
+            height: 100%;
+            position: relative;
+        }
+        .kpi-micro::before { content:''; position:absolute; left:0; top:0; bottom:0; width:4px; background: var(--c-blue); }
+        .kpi-label { font-size: 0.8rem; color: var(--text-sub); display: block; margin-bottom: 5px; }
+        .kpi-val { font-size: 1.6rem; font-weight: 900; color: #fff; line-height: 1.2; }
+        .kpi-trend { font-size: 0.75rem; padding: 2px 6px; border-radius: 4px; font-weight: bold; display: inline-block; margin-top: 5px; }
+        
+        /* --- Grid System (12 Columns) --- */
+        .g-dashboard { display: grid; grid-template-columns: repeat(12, 1fr); gap: 15px; margin-bottom: 15px; }
+        .col-span-3 { grid-column: span 3; }
+        .col-span-4 { grid-column: span 4; }
+        .col-span-6 { grid-column: span 6; }
+        .col-span-8 { grid-column: span 8; }
+        .col-span-9 { grid-column: span 9; }
+        .col-span-12 { grid-column: span 12; }
+
+        @media(max-width: 1200px) { .col-span-3, .col-span-4 { grid-column: span 6; } .col-span-8, .col-span-9 { grid-column: span 12; } }
+        @media(max-width: 768px) { .sidebar { display: none; } .main-wrapper { margin-right: 0; } .col-span-6 { grid-column: span 12; } }
+
+        /* --- Custom Table --- */
+        .table-fin { width: 100%; border-collapse: collapse; font-size: 0.85rem; }
+        .table-fin th { text-align: right; padding: 10px; color: var(--text-sub); border-bottom: 1px solid var(--border); }
+        .table-fin td { padding: 10px; color: #fff; border-bottom: 1px solid rgba(255,255,255,0.05); }
+        
+        /* --- Utility --- */
+        .text-neon-blue { color: var(--c-blue) !important; text-shadow: 0 0 5px rgba(56, 189, 248, 0.3); }
+        .text-neon-green { color: var(--c-green) !important; }
+        .badge-outline { border: 1px solid var(--border); padding: 2px 8px; border-radius: 4px; font-size: 0.7rem; color: var(--text-sub); }
+        
+        /* Slider for Sensitivity */
+        .slider-container { padding: 10px; background: rgba(0,0,0,0.2); border-radius: 8px; }
+        input[type=range] { width: 100%; }
+
+        /* Animation */
+        .fade-in { animation: fadeIn 0.3s ease-out; }
+        @keyframes fadeIn { from { opacity: 0; transform: translateY(5px); } to { opacity: 1; transform: translateY(0); } }
+    </style>
+</head>
+<body>
+
+    <!-- Sidebar -->
+    <nav class="sidebar">
+        <div class="text-center mb-4 pb-3 border-bottom border-secondary">
+            <div class="h4 fw-bold text-white mb-0" style="letter-spacing: 2px;">PARS FANAR</div>
+            <small class="text-neon-blue">Financial Terminal</small>
+        </div>
+
+        <div class="mb-4">
+            <small class="text-muted d-block mb-2 px-2 fw-bold">داشبوردهای عملیاتی</small>
+            <button class="nav-btn active" onclick="switchPage('p1', this)"><i class="bi bi-grid-1x2"></i> داشبورد کلان</button>
+            <button class="nav-btn" onclick="switchPage('p2', this)"><i class="bi bi-graph-up"></i> سود و زیان (P&L)</button>
+            <button class="nav-btn" onclick="switchPage('p3', this)"><i class="bi bi-cash-stack"></i> سرمایه در گردش</button>
+            <button class="nav-btn" onclick="switchPage('p4', this)"><i class="bi bi-box-seam"></i> ساختار هزینه</button>
+        </div>
+
+        <div class="mb-4">
+            <small class="text-muted d-block mb-2 px-2 fw-bold">مهندسی و استراتژی</small>
+            <button class="nav-btn" onclick="switchPage('p5', this)"><i class="bi bi-bank2"></i> مهندسی مالی (WACC)</button>
+            <button class="nav-btn" onclick="switchPage('p6', this)"><i class="bi bi-diagram-3"></i> مدل دوپونت</button>
+            <button class="nav-btn" onclick="switchPage('p7', this)"><i class="bi bi-heart-pulse"></i> ریسک و سلامت</button>
+            <button class="nav-btn" onclick="switchPage('p8', this)"><i class="bi bi-wallet2"></i> ارزش‌گذاری</button>
+            <button class="nav-btn" onclick="switchPage('p9', this)"><i class="bi bi-bezier2"></i> جریان درآمد (سانکی)</button>
+        </div>
+    </nav>
+
+    <!-- Main Content -->
+    <div class="main-wrapper">
+        
+        <!-- Header -->
+        <div class="d-flex justify-content-between align-items-center mb-4 pb-2 border-bottom border-secondary">
+            <div>
+                <h4 class="mb-0 text-white">گزارش جامع تحلیل مالی ۱۴۰۳</h4>
+                <span class="text-muted small">داده‌های حسابرسی شده | منبع: کدال | نماد: فنر</span>
+            </div>
+            <div class="d-flex gap-3">
+                <div class="text-end">
+                    <div class="text-muted small">نرخ تسعیر</div>
+                    <div class="fw-bold text-warning font-monospace">420,000 IRR</div>
+                </div>
+            </div>
+        </div>
+
+        <!-- ================= PAGE 1: COMMAND CENTER ================= -->
+        <div id="p1" class="page-section fade-in">
+            <!-- KPIs -->
+            <div class="g-dashboard">
+                <div class="col-span-3">
+                    <div class="kpi-micro" style="border-color: var(--c-blue);">
+                        <span class="kpi-label">درآمد عملیاتی</span>
+                        <div class="kpi-val">17.9 <small>همت</small></div>
+                        <span class="kpi-trend" style="color: var(--c-green); background: rgba(52, 211, 153, 0.1);">2.6% ▲ رشد</span>
+                    </div>
+                </div>
+                <div class="col-span-3">
+                    <div class="kpi-micro" style="border-color: var(--c-red);">
+                        <span class="kpi-label">سود خالص</span>
+                        <div class="kpi-val text-danger">3.5 <small>همت</small></div>
+                        <span class="kpi-trend" style="color: var(--c-red); background: rgba(248, 113, 113, 0.1);">33% ▼ کاهش</span>
+                    </div>
+                </div>
+                <div class="col-span-3">
+                    <div class="kpi-micro" style="border-color: var(--c-yellow);">
+                        <span class="kpi-label">سود هر سهم (EPS)</span>
+                        <div class="kpi-val text-warning">1,169 <small>ریال</small></div>
+                        <span class="kpi-trend text-muted">TTM</span>
+                    </div>
+                </div>
+                <div class="col-span-3">
+                    <div class="kpi-micro" style="border-color: var(--c-green);">
+                        <span class="kpi-label">امتیاز Z-Score</span>
+                        <div class="kpi-val text-success">2.85</div>
+                        <span class="kpi-trend text-success">وضعیت ایمن</span>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Main Visuals -->
+            <div class="g-dashboard">
+                <div class="col-span-8">
+                    <div class="bi-card">
+                        <div class="bi-card-header">
+                            <h5 class="bi-card-title"><i class="bi bi-bar-chart-fill text-neon-blue"></i> روند سودآوری (۵ ساله)</h5>
+                            <span class="badge-outline">واحد: میلیارد ریال</span>
+                        </div>
+                        <div class="bi-card-body">
+                            <div id="mainProfitChart" style="height: 300px;"></div>
+                        </div>
+                    </div>
+                </div>
+                <div class="col-span-4">
+                    <div class="bi-card">
+                        <div class="bi-card-header">
+                            <h5 class="bi-card-title">تحلیل حساسیت (Sensitivity)</h5>
+                        </div>
+                        <div class="bi-card-body">
+                            <div class="slider-container mb-4">
+                                <label class="small text-muted mb-2 d-flex justify-content-between">
+                                    <span>افزایش نرخ مواد اولیه</span>
+                                    <span id="matVal" class="text-white">0%</span>
+                                </label>
+                                <input type="range" min="0" max="30" value="0" oninput="updateSensitivity(this.value)">
+                            </div>
+                            <div class="text-center">
+                                <div class="small text-muted">تأثیر بر سود خالص</div>
+                                <div id="impactVal" class="fs-2 fw-bold text-white">3,514 <small class="fs-6">همت</small></div>
+                                <div id="impactDelta" class="small text-danger"></div>
+                            </div>
+                            <div class="alert alert-dark border-secondary mt-3 small text-muted">
+                                <i class="bi bi-info-circle me-1"></i> هر ۱۰٪ افزایش در بهای تمام شده، حدود ۳۲٪ سود را کاهش می‌دهد.
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- ================= PAGE 2: P&L ================= -->
+        <div id="p2" class="page-section fade-in" style="display: none;">
+            <div class="g-dashboard">
+                <div class="col-span-9">
+                    <div class="bi-card">
+                        <div class="bi-card-header">
+                            <h5 class="bi-card-title">آبشار سود (Waterfall Analysis)</h5>
+                        </div>
+                        <div class="bi-card-body">
+                            <div id="waterfallChart" style="height: 450px;"></div>
+                        </div>
+                    </div>
+                </div>
+                <div class="col-span-3">
+                    <div class="bi-card">
+                        <div class="bi-card-header"><h5 class="bi-card-title">آنالیز عمودی</h5></div>
+                        <div class="bi-card-body">
+                            <table class="table-fin">
+                                <tr><td>درآمد</td><td class="text-end">100%</td></tr>
+                                <tr><td class="text-danger">بهای تمام شده</td><td class="text-end text-danger">65.2%</td></tr>
+                                <tr><td class="text-warning">سود ناخالص</td><td class="text-end text-warning">34.8%</td></tr>
+                                <tr><td class="text-danger">هزینه عملیاتی</td><td class="text-end text-danger">8.4%</td></tr>
+                                <tr><td class="text-danger">هزینه مالی</td><td class="text-end text-danger">6.6%</td></tr>
+                                <tr style="border-top: 1px solid #555;"><td class="text-success fw-bold">سود خالص</td><td class="text-end text-success fw-bold">19.6%</td></tr>
+                            </table>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- ================= PAGE 5: FINANCIAL ENGINEERING (REDESIGNED) ================= -->
+        <div id="p5" class="page-section fade-in" style="display: none;">
+            <div class="g-dashboard">
+                <!-- WACC vs ROCE -->
+                <div class="col-span-6">
+                    <div class="bi-card">
+                        <div class="bi-card-header">
+                            <h5 class="bi-card-title">خلق ارزش (ROCE vs WACC)</h5>
+                            <span class="badge-outline">آیا شرکت ارزش‌آفرین است؟</span>
+                        </div>
+                        <div class="bi-card-body">
+                            <div id="valueCreationChart" style="height: 300px;"></div>
+                            <div class="text-center mt-2">
+                                <span class="text-success fw-bold">ROCE (28%)</span> > <span class="text-warning fw-bold">WACC (22%)</span>
+                                <br><small class="text-muted">شرکت در حال خلق ارزش اقتصادی است.</small>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+                
+                <!-- Interest Coverage Gauge -->
+                <div class="col-span-3">
+                    <div class="bi-card">
+                        <div class="bi-card-header"><h5 class="bi-card-title">پوشش بهره</h5></div>
+                        <div class="bi-card-body text-center">
+                            <div id="interestGauge" style="height: 250px;"></div>
+                            <div class="fs-4 fw-bold text-success">4.2x</div>
+                            <small class="text-muted">توانایی پرداخت سود وام‌ها</small>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Debt Structure -->
+                <div class="col-span-3">
+                    <div class="bi-card">
+                        <div class="bi-card-header"><h5 class="bi-card-title">ساختار بدهی</h5></div>
+                        <div class="bi-card-body">
+                            <div id="debtPieChart" style="height: 250px;"></div>
+                            <ul class="list-unstyled small text-muted mt-3">
+                                <li class="d-flex justify-content-between"><span>بدهی جاری:</span> <span class="text-white">9.7 همت</span></li>
+                                <li class="d-flex justify-content-between"><span>بدهی بلندمدت:</span> <span class="text-white">1.0 همت</span></li>
+                            </ul>
+                        </div>
+                    </div>
+                </div>
+            </div>
+            
+            <!-- Leverage Trend -->
+            <div class="g-dashboard">
+                <div class="col-span-12">
+                    <div class="bi-card">
+                        <div class="bi-card-header"><h5 class="bi-card-title">روند اهرم مالی (D/E Ratio)</h5></div>
+                        <div class="bi-card-body">
+                            <div id="leverageChart" style="height: 300px;"></div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- ================= PAGE 6: DUPONT (Interactive) ================= -->
+        <div id="p6" class="page-section fade-in" style="display: none;">
+            <div class="bi-card" style="min-height: 700px;">
+                <div class="bi-card-header"><h5 class="bi-card-title">مدل تحلیل دوپونت (تجزیه ROE)</h5></div>
+                <div class="bi-card-body d-flex flex-column align-items-center pt-5">
+                    
+                    <!-- Root -->
+                    <div class="p-3 border border-primary rounded bg-dark text-center mb-4" style="width: 200px; box-shadow: 0 0 20px rgba(56,189,248,0.2);">
+                        <div class="small text-muted">ROE</div>
+                        <div class="fs-2 fw-bold text-white">24.5%</div>
+                    </div>
+                    
+                    <!-- Connector -->
+                    <div style="width: 60%; border-top: 2px solid #334155; margin-bottom: 20px;"></div>
+                    <div class="d-flex justify-content-between w-60" style="width: 60%; margin-top: -22px;">
+                        <div style="height: 20px; border-left: 2px solid #334155;"></div>
+                        <div style="height: 20px; border-left: 2px solid #334155;"></div>
+                        <div style="height: 20px; border-left: 2px solid #334155;"></div>
+                    </div>
+
+                    <!-- Level 2 -->
+                    <div class="d-flex justify-content-between w-75 gap-4 mt-2">
+                        <div class="text-center w-100 p-3 border border-secondary rounded bg-dark">
+                            <div class="small text-muted">حاشیه سود خالص</div>
+                            <div class="fs-3 fw-bold text-warning">19.6%</div>
+                            <div class="progress mt-2 bg-dark" style="height: 4px;"><div class="progress-bar bg-warning" style="width: 40%"></div></div>
+                        </div>
+                        <div class="text-center w-100 p-3 border border-secondary rounded bg-dark">
+                            <div class="small text-muted">گردش دارایی‌ها</div>
+                            <div class="fs-3 fw-bold text-info">0.71</div>
+                            <div class="progress mt-2 bg-dark" style="height: 4px;"><div class="progress-bar bg-info" style="width: 70%"></div></div>
+                        </div>
+                        <div class="text-center w-100 p-3 border border-secondary rounded bg-dark">
+                            <div class="small text-muted">اهرم مالی</div>
+                            <div class="fs-3 fw-bold text-success">1.75</div>
+                            <div class="progress mt-2 bg-dark" style="height: 4px;"><div class="progress-bar bg-success" style="width: 60%"></div></div>
+                        </div>
+                    </div>
+                    
+                    <div class="mt-5 p-3 rounded bg-dark border border-secondary w-75 d-flex align-items-center">
+                        <i class="bi bi-lightbulb text-warning fs-3 me-3"></i>
+                        <div>
+                            <div class="fw-bold text-white">تحلیل ریشه‌ای</div>
+                            <div class="small text-muted">کاهش ROE نسبت به سال قبل عمدتاً ناشی از افت <strong>حاشیه سود خالص</strong> (به دلیل تورم مواد اولیه) است، در حالی که گردش دارایی ثابت مانده است.</div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- ================= PAGE 9: SANKEY (CORRECTED) ================= -->
+        <div id="p9" class="page-section fade-in" style="display: none;">
+            <div class="bi-card" style="min-height: 800px;">
+                <div class="bi-card-header">
+                    <h5 class="bi-card-title">دیاگرام جریان درآمدی (Sankey)</h5>
+                    <span class="badge-outline">جریان پول از فروش تا سود خالص</span>
+                </div>
+                <div class="bi-card-body p-0">
+                    <div id="sankeyContainer" style="height: 700px; width: 100%;"></div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Placeholders for P3, P4, P7, P8 (Populated via JS) -->
+        <div id="p3" class="page-section fade-in" style="display: none;"><div class="g-dashboard"><div class="col-span-8"><div class="bi-card"><div class="bi-card-header"><h5 class="bi-card-title">چرخه نقد</h5></div><div class="bi-card-body"><div id="cccTrendChart" style="height: 400px;"></div></div></div></div><div class="col-span-4"><div class="bi-card"><div class="bi-card-header"><h5 class="bi-card-title">نسبت‌های نقدینگی</h5></div><div class="bi-card-body"><div id="liquidityBar" style="height: 400px;"></div></div></div></div></div></div>
+        <div id="p4" class="page-section fade-in" style="display: none;"><div class="g-dashboard"><div class="col-span-6"><div class="bi-card"><div class="bi-card-header"><h5 class="bi-card-title">نقطه سر به سر</h5></div><div class="bi-card-body"><div id="breakevenChart" style="height: 400px;"></div></div></div></div><div class="col-span-6"><div class="bi-card"><div class="bi-card-header"><h5 class="bi-card-title">ساختار دقیق هزینه</h5></div><div class="bi-card-body"><div id="sunburstCost" style="height: 400px;"></div></div></div></div></div></div>
+        <div id="p7" class="page-section fade-in" style="display: none;"><div class="g-dashboard"><div class="col-span-6"><div class="bi-card"><div class="bi-card-header"><h5 class="bi-card-title">روند Z-Score</h5></div><div class="bi-card-body"><div id="zScoreHistory" style="height: 400px;"></div></div></div></div><div class="col-span-6"><div class="bi-card"><div class="bi-card-header"><h5 class="bi-card-title">رادار سلامت</h5></div><div class="bi-card-body"><div id="healthRadar" style="height: 400px;"></div></div></div></div></div></div>
+        <div id="p8" class="page-section fade-in" style="display: none;"><div class="bi-card"><div class="bi-card-header"><h5 class="bi-card-title">ارزش‌گذاری (Cash Bridge)</h5></div><div class="bi-card-body"><div id="cashBridgeChart" style="height: 500px;"></div></div></div></div>
+
+    </div>
+
+    <script>
+        // --- Helper Functions ---
+        function switchPage(pageId, btn) {
+            document.querySelectorAll('.page-section').forEach(el => el.style.display = 'none');
+            document.getElementById(pageId).style.display = 'block';
+            document.querySelectorAll('.nav-btn').forEach(el => el.classList.remove('active'));
+            btn.classList.add('active');
+            setTimeout(() => window.dispatchEvent(new Event('resize')), 100);
+        }
+
+        function updateSensitivity(val) {
+            document.getElementById('matVal').innerText = val + "%";
+            // Logic: 10% increase in material cost (8.3T) reduces Net Profit
+            // Base Net Profit: 3514. Increase in cost = 8337 * (val/100)
+            const costIncrease = 8337 * (val / 100);
+            const newProfit = 3514 - costIncrease;
+            document.getElementById('impactVal').innerText = Math.round(newProfit).toLocaleString() + " همت";
+            document.getElementById('impactDelta').innerText = "-" + Math.round(costIncrease).toLocaleString() + " (کاهش سود)";
+        }
+
+        const renderApex = (id, options) => {
+            if(document.querySelector(id)) new ApexCharts(document.querySelector(id), options).render();
+        };
+
+        // --- Global High Contrast Chart Options ---
+        const baseOpts = {
+            chart: { background: 'transparent', fontFamily: 'Vazirmatn', foreColor: '#cbd5e1', zoom: { enabled: false } },
+            theme: { mode: 'dark' },
+            grid: { borderColor: '#334155', strokeDashArray: 4 },
+            dataLabels: { enabled: true, style: { colors: ['#fff'], fontSize: '12px', fontWeight: 'bold' }, background: { enabled: true, foreColor: '#000', padding: 4, borderRadius: 3, opacity: 0.8, borderWidth: 0 } },
+            xaxis: { labels: { style: { colors: '#cbd5e1', fontSize: '12px' } }, axisBorder: { color: '#475569' } },
+            yaxis: { labels: { style: { colors: '#cbd5e1', fontSize: '12px' } } },
+            legend: { labels: { colors: '#cbd5e1' }, fontSize: '13px' },
+            tooltip: { theme: 'dark' }
+        };
+
+        document.addEventListener('DOMContentLoaded', () => {
+            
+            // 1. Sparklines
+            const sparkOpts = { chart: { type: 'area', height: 50, sparkline: { enabled: true } }, stroke: { width: 2 }, fill: { opacity: 0.2 }, dataLabels: {enabled: false} };
+            renderApex("#spark1", { ...sparkOpts, series: [{ data: [15,16,17,17.4,17.9] }], colors: ['#00e676'] });
+            renderApex("#spark2", { ...sparkOpts, series: [{ data: [3.5,3.8,4.2,5.3,3.5] }], colors: ['#ff1744'] });
+            renderApex("#spark3", { ...sparkOpts, chart:{type:'bar', height:50, sparkline:{enabled:true}}, series: [{ data: [1000,1200,1300,1484,1169] }], colors: ['#fbbf24'] });
+
+            // 2. Main Profit
+            renderApex("#mainProfitChart", {
+                ...baseOpts,
+                series: [{ name: 'درآمد', type: 'column', data: [12.0, 13.5, 15.2, 17.4, 17.9] }, { name: 'سود خالص', type: 'line', data: [3.5, 3.8, 4.2, 5.3, 3.5] }],
+                chart: { height: 350, type: 'line', toolbar: { show: false } },
+                colors: ['#38bdf8', '#34d399'],
+                stroke: { width: [0, 4] },
+                plotOptions: { bar: { borderRadius: 4, columnWidth: '40%' } },
+                yaxis: { title: { text: 'همت' } },
+                xaxis: { categories: ['۹۹', '۰۰', '۰۱', '۰۲', '۰۳'] }
+            });
+
+            // 3. Product Mix
+            renderApex("#productMixChart", {
+                ...baseOpts,
+                series: [5735, 3152, 7320, 1702],
+                labels: ['فنر سبک', 'نیمه سنگین', 'فنر سنگین', 'سایر'],
+                chart: { type: 'donut', height: 280 },
+                colors: ['#38bdf8', '#818cf8', '#0ea5e9', '#34d399'],
+                dataLabels: { enabled: true, formatter: function (val) { return Math.round(val) + "%" } },
+                plotOptions: { pie: { donut: { size: '65%', labels: { show: true, total: { show: true, label: 'تولید کل', color: '#fff', formatter: () => '17.9 T' } } } } },
+                legend: { position: 'right' }
+            });
+
+            // 4. Waterfall (Plotly)
+            if(document.getElementById('waterfallChart')) {
+                Plotly.newPlot('waterfallChart', [{
+                    type: "waterfall", orientation: "v",
+                    measure: ["relative", "relative", "total", "relative", "relative", "total"],
+                    x: ["درآمد", "بهای تمام", "سود ناخالص", "هزینه عملیاتی", "هزینه مالی", "سود خالص"],
+                    y: [17.9, -11.6, 6.2, -1.2, -1.4, 3.5],
+                    connector: { line: { color: "rgba(255,255,255,0.5)" } },
+                    decreasing: { marker: { color: "#f87171" } }, increasing: { marker: { color: "#34d399" } }, totals: { marker: { color: "#38bdf8" } },
+                    text: ["17.9", "-11.6", "6.2", "-1.2", "-1.4", "3.5"], textposition: "outside", textfont: {color: "#fff", size: 13}
+                }], { paper_bgcolor: 'transparent', plot_bgcolor: 'transparent', font: { color: '#fff', family: 'Vazirmatn' }, margin: { t: 30, b: 30, l: 40, r: 20 }, yaxis: { gridcolor: '#334155', title: 'همت' }, xaxis: { tickfont: {color: '#fff'} } }, {displayModeBar: false});
+            }
+
+            // 5. Financial Engineering Charts (NEW)
+            renderApex("#valueCreationChart", {
+                ...baseOpts,
+                series: [{ name: 'درصد', data: [22, 28] }],
+                chart: { type: 'bar', height: 300, toolbar:{show:false} },
+                colors: ['#fbbf24', '#34d399'],
+                plotOptions: { bar: { borderRadius: 4, distributed: true, columnWidth: '40%' } },
+                xaxis: { categories: ['WACC (هزینه سرمایه)', 'ROCE (بازده سرمایه)'] },
+                legend: { show: false }
+            });
+
+            renderApex("#debtPieChart", {
+                ...baseOpts, series: [9.7, 1.0], labels: ['بدهی جاری', 'بدهی بلندمدت'],
+                chart: { type: 'pie', height: 250 }, colors: ['#f87171', '#38bdf8'], legend: {position:'bottom'}
+            });
+
+            renderApex("#leverageChart", {
+                ...baseOpts, series: [{name:'D/E Ratio', data:[0.8, 0.85, 0.9, 0.75]}],
+                chart: { type: 'area', height: 300 }, colors: ['#818cf8'], fill: {opacity: 0.2},
+                xaxis: { categories: ['۱۴۰۰','۱۴۰۱','۱۴۰۲','۱۴۰۳'] }
+            });
+
+            renderApex("#interestGauge", {
+                ...baseOpts, series: [85], chart: { type: 'radialBar', height: 250 },
+                plotOptions: { radialBar: { startAngle: -135, endAngle: 135, track: { background: '#334155' }, dataLabels: { name: { show: false }, value: { fontSize: '30px', color: '#fff', formatter: () => '4.2x' } } } },
+                colors: ['#34d399']
+            });
+
+            // 6. Other Charts
+            renderApex("#cccTrendChart", { ...baseOpts, series: [{name:'روز', data:[140,145,142,142]}], chart:{type:'line',height:380}, colors:['#fbbf24'], stroke:{width:4}, markers:{size:5} });
+            renderApex("#liquidityBar", { ...baseOpts, series: [{name:'جاری', data:[1.61]}, {name:'آنی', data:[0.85]}], chart:{type:'bar',height:400}, colors:['#34d399', '#38bdf8'], plotOptions:{bar:{columnWidth:'50%'}}, xaxis:{categories:['Current Ratio', 'Quick Ratio']} });
+            
+            // Sunburst (Filled Data)
+            if(document.getElementById('sunburstCost')) {
+                Plotly.newPlot('sunburstCost', [{
+                    type: "sunburst",
+                    labels: ["بهای تمام شده<br>11.6", "مواد<br>8.3", "سربار<br>2.0", "دستمزد<br>1.2", "شمش<br>4.5", "تسمه<br>0.7", "بیلت<br>3.1"],
+                    parents: ["", "بهای تمام شده<br>11.6", "بهای تمام شده<br>11.6", "بهای تمام شده<br>11.6", "مواد<br>8.3", "مواد<br>8.3", "مواد<br>8.3"],
+                    values:  [11.6, 8.3, 2.0, 1.2, 4.5, 0.7, 3.1],
+                    leaf: {opacity: 0.8}, marker: {line: {width: 1, color: '#000'}, colors: ['#38bdf8', '#0ea5e9', '#c084fc', '#34d399']}, branchvalues: 'total',
+                    textfont: {family: 'Vazirmatn', color: '#fff', size: 14}
+                }], {paper_bgcolor: 'transparent', margin: {l:0,r:0,b:0,t:0}}, {displayModeBar: false});
+            }
+
+            renderApex("#breakevenChart", { ...baseOpts, series: [{name:'درآمد',data:[0,17.9]},{name:'هزینه',data:[3.2,14.2]}], chart:{type:'line',height:400}, colors:['#34d399','#f87171'], stroke:{width:3}, xaxis:{categories:['۰','۱۰۰٪']} });
+            renderApex("#zScoreHistory", { ...baseOpts, series: [{name:'Z', data:[2.5,2.6,2.9,3.1,2.85]}], chart:{type:'area',height:400}, colors:['#34d399'], stroke:{curve:'smooth'} });
+            renderApex("#healthRadar", { ...baseOpts, series: [{name:'پارس فنر', data:[80,90,60,75,85]}, {name:'صنعت', data:[70,75,70,60,70]}], chart:{type:'radar',height:400}, labels:['سود','نقد','اهرم','کارایی','رشد'], colors:['#38bdf8','#94a3b8'] });
+            renderApex("#cashBridgeChart", { ...baseOpts, series: [{data:[{x:'آغاز',y:1.4}, {x:'عملیات',y:2.3, fillColor:'#34d399'}, {x:'سرمایه',y:-1.3, fillColor:'#f87171'}, {x:'تامین',y:-1.6, fillColor:'#f87171'}, {x:'پایان',y:0.8, fillColor:'#38bdf8'}]}], chart:{type:'bar',height:500}, plotOptions:{bar:{borderRadius:4, columnWidth:'50%'}} });
+
+            // Sankey (Standard)
+            if(document.getElementById('sankeyContainer')) {
+                Plotly.newPlot('sankeyContainer', [{
+                    type: "sankey", orientation: "h",
+                    node: {
+                        pad: 20, thickness: 20, line: { color: "white", width: 0.5 },
+                        label: ["فنر سبک (5.7)", "فنر سنگین (7.3)", "سایر (4.8)", "درآمد (17.9)", "بهای تمام (11.6)", "سود ناخالص (6.2)", "سود خالص (3.5)", "هزینه‌ها (2.7)"],
+                        color: ["#38bdf8", "#38bdf8", "#38bdf8", "#fff", "#f87171", "#34d399", "#00e676", "#fbbf24"],
+                        labelsection: "outside", textfont: { family: "Vazirmatn", size: 14, color: "white", weight: "bold" }
+                    },
+                    link: {
+                        source: [0,1,2, 3,3, 5,5], target: [3,3,3, 4,5, 7,6],
+                        value:  [5.7, 7.3, 4.8, 11.6, 6.2, 2.7, 3.5],
+                        color: "rgba(255,255,255,0.15)"
+                    }
+                }], { font: { size: 14, color: "white", family: "Vazirmatn" }, paper_bgcolor: 'transparent', plot_bgcolor: 'transparent', margin: { t: 20, b: 20, l: 10, r: 10 }, height: 700 }, {displayModeBar: false});
+            }
+        });
+    </script>
+</body>
+</html>
