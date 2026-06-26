@@ -1,0 +1,758 @@
+     1→     1→// ========================================
+     2→     2→// Codal Client - Real Data Extraction Pipeline v2
+     3→     3→// Strategy: Codal search + web article scraping + LLM extraction from REAL content
+     4→     4→// ========================================
+     5→     5→
+     6→     6→import ZAI from 'z-ai-web-dev-sdk';
+     7→     7→import { FinancialData, CodalReportMeta, CodalMeta, ProductSegment, AnnualData, YearlyData } from '@/lib/financial-types';
+     8→     8→import { calculateFinancialMetrics, RawFinancialData } from './calculator';
+     9→     9→
+    10→    10→// ---- Memory Cache ----
+    11→    11→const cache = new Map<string, { data: FinancialData; timestamp: number }>();
+    12→    12→const CACHE_TTL = 30 * 60 * 1000; // 30 minutes
+    13→    13→
+    14→    14→function getCached(symbol: string): FinancialData | null {
+    15→    15→  const entry = cache.get(symbol);
+    16→    16→  if (entry && Date.now() - entry.timestamp < CACHE_TTL) return entry.data;
+    17→    17→  if (entry) cache.delete(symbol);
+    18→    18→  return null;
+    19→    19→}
+    20→    20→
+    21→    21→function setCache(symbol: string, data: FinancialData) {
+    22→    22→  cache.set(symbol, { data, timestamp: Date.now() });
+    23→    23→  if (cache.size > 50) {
+    24→    24→    const oldest = [...cache.entries()].sort((a, b) => a[1].timestamp - b[1].timestamp)[0];
+    25→    25→    cache.delete(oldest[0]);
+    26→    26→  }
+    27→    27→}
+    28→    28→
+    29→    29→// ---- Codal Search API ----
+    30→    30→interface CodalLetterDto {
+    31→    31→  symbol: string;
+    32→    32→  companyname: string;
+    33→    33→  title: string;
+    34→    34→  lettercode: string;
+    35→    35→  tracingno: string;
+    36→    36→  url: string;
+    37→    37→  excelurl: string;
+    38→    38→  publishdatetime: string;
+    39→    39→  hasattachment: string;
+    40→    40→  hashtml: string;
+    41→    41→}
+    42→    42→
+    43→    43→function extractXmlTag(block: string, tag: string): string {
+    44→    44→  const m = block.match(new RegExp(`<${tag}>([\\s\\S]*?)<\\/${tag}>`, 'i'));
+    45→    45→  return m ? m[1].replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').trim() : '';
+    46→    46→}
+    47→    47→
+    48→    48→function parseCodalSearchXml(xmlText: string): CodalLetterDto[] {
+    49→    49→  const results: CodalLetterDto[] = [];
+    50→    50→  const regex = /<(?:codalletterheaderdto|CodalLetterHeaderDto)>([\s\S]*?)<\/(?:codalletterheaderdto|CodalLetterHeaderDto)>/gi;
+    51→    51→  let match;
+    52→    52→  while ((match = regex.exec(xmlText)) !== null) {
+    53→    53→    const block = match[1];
+    54→    54→    const get = (tag: string) => extractXmlTag(block, tag) || extractXmlTag(block, tag.toLowerCase());
+    55→    55→    results.push({
+    56→    56→      symbol: get('symbol') || get('Symbol'),
+    57→    57→      companyname: get('companyname') || get('CompanyName'),
+    58→    58→      title: get('title') || get('Title'),
+    59→    59→      lettercode: get('lettercode') || get('LetterCode'),
+    60→    60→      tracingno: get('tracingno') || get('TracingNo'),
+    61→    61→      url: get('url') || get('Url'),
+    62→    62→      excelurl: get('excelurl') || get('ExcelUrl'),
+    63→    63→      publishdatetime: get('publishdatetime') || get('PublishDateTime'),
+    64→    64→      hasattachment: get('hasattachment') || get('HasAttachment'),
+    65→    65→      hashtml: get('hashtml') || get('HasHtml'),
+    66→    66→    });
+    67→    67→  }
+    68→    68→  return results;
+    69→    69→}
+    70→    70→
+    71→    71→// ---- Step 0: Get official company identity from TSETMC ----
+    72→    72→interface TsetmcCompanyInfo {
+    73→    73→  name: string;
+    74→    74→  symbol: string;
+    75→    75→  listedCapital: number;
+    76→    76→  financialYear: string;
+    77→    77→  isic: string;
+    78→    78→  auditorName: string;
+    79→    79→}
+    80→    80→
+    81→    81→async function getCompanyFromTsetmc(symbol: string): Promise<TsetmcCompanyInfo | null> {
+    82→    82→  try {
+    83→    83→    const zai = await ZAI.create();
+    84→    84→    const encoded = encodeURIComponent(symbol);
+    85→    85→    const url = `http://cdn.tsetmc.com/api/Codal/GetCodalPublisherBySymbol/${encoded}`;
+    86→    86→    const result = await zai.functions.invoke('page_reader', { url });
+    87→    87→    const text = result.data?.html || '';
+    88→    88→
+    89→    89→    const jsonMatch = text.match(/\{[\s\S]*"symbol"[\s\S]*\}/);
+    90→    90→    if (!jsonMatch) return null;
+    91→    91→
+    92→    92→    const data = JSON.parse(jsonMatch[0]);
+    93→    93→    const cp = data.codalPublisher;
+    94→    94→    if (!cp) return null;
+    95→    95→
+    96→    96→    return {
+    97→    97→      name: cp.name || '',
+    98→    98→      symbol: cp.symbol || symbol,
+    99→    99→      listedCapital: parseInt(cp.listedCapital) || 0,
+   100→   100→      financialYear: cp.financialYear || '',
+   101→   101→      isic: cp.isic || '',
+   102→   102→      auditorName: cp.auditorName || '',
+   103→   103→    };
+   104→   104→  } catch (err) {
+   105→   105→    console.error('[TSETMC] Company lookup error:', err);
+   106→   106→    return null;
+   107→   107→  }
+   108→   108→}
+   109→   109→
+   110→   110→// ---- Step 1: Search Codal for reports ----
+   111→   111→async function searchCodalReports(
+   112→   112→  symbol: string,
+   113→   113→  officialCompanyName?: string
+   114→   114→): Promise<{
+   115→   115→  reports: CodalReportMeta[];
+   116→   116→  companyName: string;
+   117→   117→  symbolMatched: boolean;
+   118→   118→}> {
+   119→   119→  try {
+   120→   120→    const zai = await ZAI.create();
+   121→   121→    const encoded = encodeURIComponent(symbol);
+   122→   122→    const searchUrl = `https://search.codal.ir/api/search/v2/q?Symbol=${encoded}&LetterType=6&Category=1&Audited=true&NotAudited=true&search=true&PageNumber=1&Mains=true&Childs=false&Publisher=true&Consolidatable=true&IsNotAudited=true&AuditorRef=-1&CompanyState=0&CompanyType=-1&Length=-1&TracingNo=-1`;
+   123→   123→
+   124→   124→    const result = await zai.functions.invoke('page_reader', { url: searchUrl });
+   125→   125→    const xmlText = result.data?.html || '';
+   126→   126→    const allLetters = parseCodalSearchXml(xmlText);
+   127→   127→
+   128→   128→    const normalize = (s: string) => s.replace(/\s/g, '').trim();
+   129→   129→    const normSymbol = normalize(symbol);
+   130→   130→    const normOfficialName = officialCompanyName ? normalize(officialCompanyName) : '';
+   131→   131→
+   132→   132→    // Filter using official company name if available
+   133→   133→    let matching = allLetters.filter(l => {
+   134→   134→      if (normOfficialName) {
+   135→   135→        return normalize(l.companyname) === normOfficialName || normalize(l.symbol) === normSymbol;
+   136→   136→      }
+   137→   137→      // Fallback: exact symbol match
+   138→   138→      return normalize(l.symbol) === normSymbol;
+   139→   139→    });
+   140→   140→
+   141→   141→    // Broader matching if no exact results
+   142→   142→    if (!matching.length) {
+   143→   143→      matching = allLetters.filter(l => {
+   144→   144→        const s = normalize(l.symbol);
+   145→   145→        const n = normalize(l.companyname);
+   146→   146→        return s === normSymbol || s.includes(normSymbol) || n.includes(normSymbol);
+   147→   147→      });
+   148→   148→    }
+   149→   149→
+   150→   150→    const target = matching.slice(0, 10);
+   151→   151→    const reports: CodalReportMeta[] = target.map(l => ({
+   152→   152→      title: l.title,
+   153→   153→      code: l.lettercode,
+   154→   154→      date: l.publishdatetime,
+   155→   155→      url: l.url.startsWith('http') ? l.url : `https://codal.ir${l.url}`,
+   156→   156→      excelUrl: l.excelurl,
+   157→   157→      isAudited: l.title.includes('حسابرسی شده'),
+   158→   158→    }));
+   159→   159→
+   160→   160→    return {
+   161→   161→      reports,
+   162→   162→      companyName: officialCompanyName || (target.length > 0 ? target[0].companyname : symbol),
+   163→   163→      symbolMatched: target.length > 0 || !!officialCompanyName,
+   164→   164→    };
+   165→   165→  } catch (err) {
+   166→   166→    console.error('[Codal] Search error:', err);
+   167→   167→    return { reports: [], companyName: officialCompanyName || symbol, symbolMatched: !!officialCompanyName };
+   168→   168→  }
+   169→   169→}
+   170→   170→
+   171→   171→// ---- Step 2: Scrape real financial data from web articles ----
+   172→   172→interface ScrapedArticle {
+   173→   173→  url: string;
+   174→   174→  title: string;
+   175→   175→  text: string;
+   176→   176→  source: string;
+   177→   177→}
+   178→   178→
+   179→   179→function stripHtml(html: string): string {
+   180→   180→  return html
+   181→   181→    .replace(/<script[^>]*>[\s\S]*?<\/script>/gi, '')
+   182→   182→    .replace(/<style[^>]*>[\s\S]*?<\/style>/gi, '')
+   183→   183→    .replace(/<[^>]+>/g, ' ')
+   184→   184→    .replace(/&nbsp;/g, ' ')
+   185→   185→    .replace(/&amp;/g, '&')
+   186→   186→    .replace(/&lt;/g, '<')
+   187→   187→    .replace(/&gt;/g, '>')
+   188→   188→    .replace(/&quot;/g, '"')
+   189→   189→    .replace(/&#\d+;/g, '')
+   190→   190→    .replace(/\s+/g, ' ')
+   191→   191→    .trim();
+   192→   192→}
+   193→   193→
+   194→   194→// Extract only lines containing financial numbers (filter out noise)
+   195→   195→function extractFinancialLines(text: string): string {
+   196→   196→  const lines = text.split(/[\n]/);
+   197→   197→  const financialKeywords = [
+   198→   198→    'میلیارد', 'تومان', 'ریال', 'سود', 'درآمد', 'فروش', 'هزینه', 'دارایی',
+   199→   199→    'بدهی', 'حقوق', 'جریان نقد', 'ترازنامه', 'EPS', 'ناخالص',
+   200→   200→    'عملیاتی', 'بهای تمام', 'مالیات', 'سهم', 'سرمایه',
+   201→   201→    'صادرات', 'داخلی', 'منفی', 'افزایش', 'کاهش', 'رشد', 'درصد',
+   202→   202→  ];
+   203→   203→  const hasNumber = /\d/.test;
+   204→   204→  return lines
+   205→   205→    .map(l => l.trim())
+   206→   206→    .filter(l => l.length > 10 && hasNumber(l) && financialKeywords.some(kw => l.includes(kw)))
+   207→   207→    .join('\n');
+   208→   208→}
+   209→   209→
+   210→   210→async function scrapeFinancialArticles(
+   211→   211→  symbol: string,
+   212→   212→  companyName: string
+   213→   213→): Promise<{ articles: ScrapedArticle[]; searchSnippets: string }> {
+   214→   214→  const zai = await ZAI.create();
+   215→   215→  const articles: ScrapedArticle[] = [];
+   216→   216→  let allSnippets = '';
+   217→   217→
+   218→   218→  // Multiple targeted search queries
+   219→   219→  const queries = [
+   220→   220→    `${companyName} ${symbol} عملکرد مالی 1404 سود خالص درآمد`,
+   221→   221→    `${symbol} صورت مالی 1404 ترازنامه دارایی بدهی حقوق صاحبان سهام`,
+   222→   222→    `${companyName} گزارش مالی 1404 فروش هزینه جریان نقد`,
+   223→   223→    `تحلیل بنیادی ${symbol} 1404 EPS درآمد`,
+   224→   224→  ];
+   225→   225→
+   226→   226→  const seenUrls = new Set<string>();
+   227→   227→
+   228→   228→  for (const query of queries) {
+   229→   229→    try {
+   230→   230→      const results = await zai.functions.invoke('web_search', { query, num: 5 });
+   231→   231→      if (!Array.isArray(results)) continue;
+   232→   232→
+   233→   233→      for (const r of results) {
+   234→   234→        if (!r.url || seenUrls.has(r.url)) continue;
+   235→   235→        // Skip codal.ir, tsetmc.com, instagram, twitter links
+   236→   236→        if (r.url.includes('codal.ir') || r.url.includes('tsetmc.com') ||
+   237→   237→            r.url.includes('instagram.com') || r.url.includes('twitter.com') ||
+   238→   238→            r.url.includes('x.com')) continue;
+   239→   239→
+   240→   240→        seenUrls.add(r.url);
+   241→   241→        if (r.snippet) allSnippets += r.snippet + '\n';
+   242→   242→
+   243→   243→        // Read article if we don't have enough yet
+   244→   244→        if (articles.length < 5) {
+   245→   245→          try {
+   246→   246→            const page = await zai.functions.invoke('page_reader', { url: r.url });
+   247→   247→            const html = page.data?.html || '';
+   248→   248→            const text = stripHtml(html);
+   249→   249→            // Only keep if it contains financial numbers
+   250→   250→            const financialText = extractFinancialLines(text);
+   251→   251→            if (financialText.length > 50) {
+   252→   252→              articles.push({
+   253→   253→                url: r.url,
+   254→   254→                title: r.name || '',
+   255→   255→                text: financialText,
+   256→   256→                source: r.host_name || '',
+   257→   257→              });
+   258→   258→            }
+   259→   259→          } catch {
+   260→   260→            // Skip failed pages
+   261→   261→          }
+   262→   262→        }
+   263→   263→      }
+   264→   264→    } catch (err) {
+   265→   265→      console.error('[Codal] Search query failed:', query.substring(0, 50), err);
+   266→   266→    }
+   267→   267→  }
+   268→   268→
+   269→   269→  return { articles, searchSnippets: allSnippets };
+   270→   270→}
+   271→   271→
+   272→   272→// ---- Step 3: Extract structured data via LLM with REAL context ----
+   273→   273→interface LLMRawExtract {
+   274→   274→  symbol: string;
+   275→   275→  companyName: string;
+   276→   276→  industry: string;
+   277→   277→  fiscalYear: string;
+   278→   278→  periods: { year: string; revenue: number; netProfit: number; grossProfit: number; eps: number }[];
+   279→   279→  incomeStatement: {
+   280→   280→    revenue: number;
+   281→   281→    costOfGoodsSold: number;
+   282→   282→    grossProfit: number;
+   283→   283→    operatingExpenses: number;
+   284→   284→    financialExpenses: number;
+   285→   285→    operatingProfit: number;
+   286→   286→    netProfit: number;
+   287→   287→    eps: number;
+   288→   288→    sharesOutstanding: number;
+   289→   289→  };
+   290→   290→  balanceSheet: {
+   291→   291→    totalAssets: number;
+   292→   292→    currentAssets: number;
+   293→   293→    inventory: number;
+   294→   294→    cashAndEquivalents: number;
+   295→   295→    receivables: number;
+   296→   296→    fixedAssets: number;
+   297→   297→    totalLiabilities: number;
+   298→   298→    currentLiabilities: number;
+   299→   299→    longTermDebt: number;
+   300→   300→    shortTermDebt: number;
+   301→   301→    totalEquity: number;
+   302→   302→    retainedEarnings: number;
+   303→   303→  };
+   304→   304→  cashFlow: {
+   305→   305→    operatingCashFlow: number;
+   306→   306→    investingCashFlow: number;
+   307→   307→    financingCashFlow: number;
+   308→   308→  };
+   309→   309→  products: { name: string; revenue: number }[];
+   310→   310→  marketPrice: number;
+   311→   311→  confidence: number;
+   312→   312→  dataSources: string[];
+   313→   313→}
+   314→   314→
+   315→   315→async function extractWithRealContext(
+   316→   316→  symbol: string,
+   317→   317→  companyName: string,
+   318→   318→  articles: ScrapedArticle[],
+   319→   319→  searchSnippets: string,
+   320→   320→  listedCapital: number
+   321→   321→): Promise<LLMRawExtract | null> {
+   322→   322→  try {
+   323→   323→    const zai = await ZAI.create();
+   324→   324→
+   325→   325→    // Build rich context from real articles
+   326→   326→    let context = '';
+   327→   327→    const sources: string[] = [];
+   328→   328→
+   329→   329→    for (const article of articles) {
+   330→   330→      context += `\n=== مقاله: ${article.title} (${article.source}) ===\n${article.text}\n`;
+   331→   331→      sources.push(article.source);
+   332→   332→    }
+   333→   333→
+   334→   334→    if (searchSnippets) {
+   335→   335→      context += `\n=== نتایج جستجوی بیشتر ===\n${searchSnippets}\n`;
+   336→   336→    }
+   337→   337→
+   338→   338→    // Trim context to avoid token limits
+   339→   339→    if (context.length > 15000) {
+   340→   340→      context = context.substring(0, 15000);
+   341→   341→    }
+   342→   342→
+   343→   343→    const prompt = `تو یک تحلیلگر مالی حرفه‌ای بورس ایران هستی. باید اطلاعات مالی واقعی شرکت "${companyName}" (نماد: ${symbol}) را از متن مقالات زیر استخراج کنی.
+   344→   344→
+   345→   345→قوانین بسیار مهم — تبدیل واحد:
+   346→   346→- صورت‌های مالی کدال همه به ریال هستند.
+   347→   347→- مقالات خبری اغلب اعداد را به "تومان" می‌دهند. ۱ تومان = ۱۰ ریال.
+   348→   348→- "هزار میلیارد تومان" = ۱,۰۰۰ × ۱,۰۰۰,۰۰۰,۰۰۰ تومان = ۱۰,۰۰۰ میلیارد ریال.
+   349→   349→- "۲۷۶ هزار میلیارد تومان" = ۲۷۶,۰۰۰ میلیارد تومان = ۲,۷۶۰,۰۰۰ میلیارد ریال.
+   350→   350→- اگر عددی در مقاله به "میلیارد تومان" بود، در ۱۰ ضرب کن تا "میلیارد ریال" بشود.
+   351→   351→- اگر عددی در مقاله به "هزار میلیارد تومان" بود، در ۱۰,۰۰۰ ضرب کن تا "میلیارد ریال" بشود.
+   352→   352→
+   353→   353→قوانین استخراج:
+   354→   354→1. فقط از اعداد موجود در متن مقالات استفاده کن.
+   355→   355→2. سال مالی 1404 را ترجیح بده. اگر نبود، آخرین سال موجود.
+   356→   356→3. sharesOutstanding: ${listedCapital > 0 ? listedCapital.toLocaleString() : 'اگر در مقاله ذکر شده بود استفاده کن'} (تعداد سهم، عدد صحیح)
+   357→   357→4. eps به ریال باشد.
+   358→   358→5. marketPrice به تومان باشد.
+   359→   359→6. products را بر اساس بخش‌های درآمدی (داخلی/صادرات/سایر) پر کن.
+   360→   360→7. periods: ۵ سال اخیر (۰۰ تا ۰۴). اگر مقاله اعداد سال‌های قبل را هم داشت استفاده کن.
+   361→   361→8. confidence: بر اساس completeness داده‌ها (۰ تا ۱۰۰).
+   362→   362→
+   363→   363→متن مقالات:
+   364→   364→${context}
+   365→   365→
+   366→   366→پاسخ را فقط به صورت JSON خالص بده (بدون markdown، بدون توضیح):
+   367→   367→{
+   368→   368→  "symbol": "${symbol}",
+   369→   369→  "companyName": "${companyName}",
+   370→   370→  "industry": "",
+   371→   371→  "fiscalYear": "۱۴۰۴",
+   372→   372→  "periods": [
+   373→   373→    {"year": "۰۰", "revenue": 0, "netProfit": 0, "grossProfit": 0, "eps": 0},
+   374→   374→    {"year": "۰۱", "revenue": 0, "netProfit": 0, "grossProfit": 0, "eps": 0},
+   375→   375→    {"year": "۰۲", "revenue": 0, "netProfit": 0, "grossProfit": 0, "eps": 0},
+   376→   376→    {"year": "۰۳", "revenue": 0, "netProfit": 0, "grossProfit": 0, "eps": 0},
+   377→   377→    {"year": "۰۴", "revenue": 0, "netProfit": 0, "grossProfit": 0, "eps": 0}
+   378→   378→  ],
+   379→   379→  "incomeStatement": {
+   380→   380→    "revenue": 0,
+   381→   381→    "costOfGoodsSold": 0,
+   382→   382→    "grossProfit": 0,
+   383→   383→    "operatingExpenses": 0,
+   384→   384→    "financialExpenses": 0,
+   385→   385→    "operatingProfit": 0,
+   386→   386→    "netProfit": 0,
+   387→   387→    "eps": 0,
+   388→   388→    "sharesOutstanding": 0
+   389→   389→  },
+   390→   390→  "balanceSheet": {
+   391→   391→    "totalAssets": 0,
+   392→   392→    "currentAssets": 0,
+   393→   393→    "inventory": 0,
+   394→   394→    "cashAndEquivalents": 0,
+   395→   395→    "receivables": 0,
+   396→   396→    "fixedAssets": 0,
+   397→   397→    "totalLiabilities": 0,
+   398→   398→    "currentLiabilities": 0,
+   399→   399→    "longTermDebt": 0,
+   400→   400→    "shortTermDebt": 0,
+   401→   401→    "totalEquity": 0,
+   402→   402→    "retainedEarnings": 0
+   403→   403→  },
+   404→   404→  "cashFlow": {
+   405→   405→    "operatingCashFlow": 0,
+   406→   406→    "investingCashFlow": 0,
+   407→   407→    "financingCashFlow": 0
+   408→   408→  },
+   409→   409→  "products": [
+   410→   410→    {"name": "بخش درآمدی ۱", "revenue": 0},
+   411→   411→    {"name": "بخش درآمدی ۲", "revenue": 0}
+   412→   412→  ],
+   413→   413→  "marketPrice": 0,
+   414→   414→  "confidence": 50,
+   415→   415→  "dataSources": ${JSON.stringify(sources)}
+   416→   416→}`;
+   417→   417→
+   418→   418→    const completion = await zai.chat.completions.create({
+   419→   419→      messages: [
+   420→   420→        { role: 'assistant', content: 'تو یک تحلیلگر مالی هستی که فقط JSON خالص برمی‌گردانی. هیچ توضیحی نده. اعداد را از متن واقعی استخراج کن.' },
+   421→   421→        { role: 'user', content: prompt },
+   422→   422→      ],
+   423→   423→      thinking: { type: 'disabled' },
+   424→   424→    });
+   425→   425→
+   426→   426→    const content = completion.choices[0]?.message?.content || '';
+   427→   427→    const jsonMatch = content.match(/```(?:json)?\s*([\s\S]*?)\s*```/) || [null, content];
+   428→   428→    const jsonStr = (jsonMatch[1] || content).trim();
+   429→   429→    const parsed = JSON.parse(jsonStr) as LLMRawExtract;
+   430→   430→
+   431→   431→    // Validate
+   432→   432→    if (parsed.incomeStatement?.revenue > 0) {
+   433→   433→      return parsed;
+   434→   434→    }
+   435→   435→    console.warn('[Codal] LLM returned invalid data');
+   436→   436→    return null;
+   437→   437→  } catch (err) {
+   438→   438→    console.error('[Codal] LLM extraction error:', err);
+   439→   439→    return null;
+   440→   440→  }
+   441→   441→}
+   442→   442→
+   443→   443→// ---- Step 4: Fallback LLM (no web context) ----
+   444→   444→async function extractFinancialDataViaLLMFallback(
+   445→   445→  symbol: string,
+   446→   446→  companyName: string
+   447→   447→): Promise<LLMRawExtract | null> {
+   448→   448→  try {
+   449→   449→    const zai = await ZAI.create();
+   450→   450→    const prompt = `تو یک تحلیلگر مالی حرفه‌ای بورس ایران هستی. اطلاعات مالی شرکت "${companyName}" (نماد: ${symbol}) را بده.
+   451→   451→
+   452→   452→مهم: از آخرین داده‌های منتشرشده (سال مالی ۱۴۰۴ یا ۱۴۰۳) استفاده کن. اعداد واقعی از صورت‌های مالی کدال باشند.
+   453→   453→
+   454→   454→قوانین:
+   455→   455→- همه اعداد به میلیارد ریال (جز eps که ریال و sharesOutstanding که تعداد سهم است)
+   456→   456→- اگر مطمئن نیستی، ۰ بگذار ولی سود خالص و درآمد باید واقعی باشند
+   457→   457→- marketPrice به تومان
+   458→   458→- confidence از ۰ تا ۱۰۰
+   459→   459→
+   460→   460→فقط JSON خالص بده:
+   461→   461→{
+   462→   462→  "symbol": "${symbol}",
+   463→   463→  "companyName": "${companyName}",
+   464→   464→  "industry": "",
+   465→   465→  "fiscalYear": "۱۴۰۴",
+   466→   466→  "periods": [
+   467→   467→    {"year": "۰۰", "revenue": 0, "netProfit": 0, "grossProfit": 0, "eps": 0},
+   468→   468→    {"year": "۰۱", "revenue": 0, "netProfit": 0, "grossProfit": 0, "eps": 0},
+   469→   469→    {"year": "۰۲", "revenue": 0, "netProfit": 0, "grossProfit": 0, "eps": 0},
+   470→   470→    {"year": "۰۳", "revenue": 0, "netProfit": 0, "grossProfit": 0, "eps": 0},
+   471→   471→    {"year": "۰۴", "revenue": 0, "netProfit": 0, "grossProfit": 0, "eps": 0}
+   472→   472→  ],
+   473→   473→  "incomeStatement": {"revenue": 0, "costOfGoodsSold": 0, "grossProfit": 0, "operatingExpenses": 0, "financialExpenses": 0, "operatingProfit": 0, "netProfit": 0, "eps": 0, "sharesOutstanding": 0},
+   474→   474→  "balanceSheet": {"totalAssets": 0, "currentAssets": 0, "inventory": 0, "cashAndEquivalents": 0, "receivables": 0, "fixedAssets": 0, "totalLiabilities": 0, "currentLiabilities": 0, "longTermDebt": 0, "shortTermDebt": 0, "totalEquity": 0, "retainedEarnings": 0},
+   475→   475→  "cashFlow": {"operatingCashFlow": 0, "investingCashFlow": 0, "financingCashFlow": 0},
+   476→   476→  "products": [{"name": "", "revenue": 0}],
+   477→   477→  "marketPrice": 0,
+   478→   478→  "confidence": 30,
+   479→   479→  "dataSources": ["LLM knowledge"]
+   480→   480→}`;
+   481→   481→
+   482→   482→    const completion = await zai.chat.completions.create({
+   483→   483→      messages: [
+   484→   484→        { role: 'assistant', content: 'فقط JSON خالص برگردان.' },
+   485→   485→        { role: 'user', content: prompt },
+   486→   486→      ],
+   487→   487→      thinking: { type: 'disabled' },
+   488→   488→    });
+   489→   489→
+   490→   490→    const content = completion.choices[0]?.message?.content || '';
+   491→   491→    const jsonMatch = content.match(/```(?:json)?\s*([\s\S]*?)\s*```/) || [null, content];
+   492→   492→    const parsed = JSON.parse((jsonMatch[1] || content).trim()) as LLMRawExtract;
+   493→   493→
+   494→   494→    if (parsed.incomeStatement?.revenue > 0) {
+   495→   495→      return parsed;
+   496→   496→    }
+   497→   497→    return null;
+   498→   498→  } catch (err) {
+   499→   499→    console.error('[Codal] Fallback LLM error:', err);
+   500→   500→    return null;
+   501→   501→  }
+   502→   502→}
+   503→   503→
+   504→   504→// ---- Step 5: Transform to FinancialData ----
+   505→   505→const PRODUCT_COLORS = ['#38bdf8', '#818cf8', '#0ea5e9', '#34d399', '#f472b6', '#fbbf24', '#a78bfa', '#fb923c'];
+   506→   506→
+   507→   507→function transformToFinancialData(
+   508→   508→  raw: LLMRawExtract,
+   509→   509→  codalMeta: CodalMeta,
+   510→   510→  calculatorResults: ReturnType<typeof calculateFinancialMetrics>
+   511→   511→): FinancialData {
+   512→   512→  const products: ProductSegment[] = (raw.products || [])
+   513→   513→    .filter(p => p.name && p.revenue > 0)
+   514→   514→    .map((p, i) => ({
+   515→   515→      name: p.name,
+   516→   516→      revenue: p.revenue,
+   517→   517→      color: PRODUCT_COLORS[i % PRODUCT_COLORS.length],
+   518→   518→    }));
+   519→   519→
+   520→   520→  // Ensure at least 2 segments
+   521→   521→  if (products.length < 2) {
+   522→   522→    const otherRevenue = raw.incomeStatement.revenue - products.reduce((s, p) => s + p.revenue, 0);
+   523→   523→    if (otherRevenue > 0) {
+   524→   524→      products.push({ name: 'سایر فعالیت‌ها', revenue: Math.abs(otherRevenue), color: PRODUCT_COLORS[products.length] });
+   525→   525→    }
+   526→   526→  }
+   527→   527→
+   528→   528→  const periods: YearlyData[] = raw.periods
+   529→   529→    .filter(p => p.revenue > 0 || p.netProfit > 0)
+   530→   530→    .map(p => ({ year: p.year, revenue: p.revenue, netProfit: p.netProfit, grossProfit: p.grossProfit, eps: p.eps }));
+   531→   531→
+   532→   532→  const current: AnnualData = {
+   533→   533→    revenue: raw.incomeStatement.revenue,
+   534→   534→    costOfGoodsSold: raw.incomeStatement.costOfGoodsSold,
+   535→   535→    grossProfit: raw.incomeStatement.grossProfit,
+   536→   536→    operatingExpenses: raw.incomeStatement.operatingExpenses,
+   537→   537→    financialExpenses: raw.incomeStatement.financialExpenses,
+   538→   538→    operatingProfit: raw.incomeStatement.operatingProfit,
+   539→   539→    netProfit: raw.incomeStatement.netProfit,
+   540→   540→    eps: raw.incomeStatement.eps,
+   541→   541→    sharesOutstanding: raw.incomeStatement.sharesOutstanding,
+   542→   542→    totalAssets: raw.balanceSheet.totalAssets,
+   543→   543→    currentAssets: raw.balanceSheet.currentAssets,
+   544→   544→    inventory: raw.balanceSheet.inventory,
+   545→   545→    cashAndEquivalents: raw.balanceSheet.cashAndEquivalents,
+   546→   546→    receivables: raw.balanceSheet.receivables,
+   547→   547→    fixedAssets: raw.balanceSheet.fixedAssets,
+   548→   548→    totalLiabilities: raw.balanceSheet.totalLiabilities,
+   549→   549→    currentLiabilities: raw.balanceSheet.currentLiabilities,
+   550→   550→    longTermDebt: raw.balanceSheet.longTermDebt,
+   551→   551→    shortTermDebt: raw.balanceSheet.shortTermDebt,
+   552→   552→    totalEquity: raw.balanceSheet.totalEquity,
+   553→   553→    retainedEarnings: raw.balanceSheet.retainedEarnings,
+   554→   554→    operatingCashFlow: raw.cashFlow.operatingCashFlow,
+   555→   555→    investingCashFlow: raw.cashFlow.investingCashFlow,
+   556→   556→    financingCashFlow: raw.cashFlow.financingCashFlow,
+   557→   557→    freeCashFlow: calculatorResults.freeCashFlow,
+   558→   558→    ...calculatorResults,
+   559→   559→  };
+   560→   560→
+   561→   561→  return {
+   562→   562→    symbol: raw.symbol,
+   563→   563→    companyName: raw.companyName,
+   564→   564→    year: raw.fiscalYear,
+   565→   565→    exchangeRate: 420000,
+   566→   566→    periods,
+   567→   567→    current,
+   568→   568→    products,
+   569→   569→    codalMeta,
+   570→   570→  };
+   571→   571→}
+   572→   572→
+   573→   573→// ---- Unit Validation & Auto-Correction ----
+   574→   574→// Articles often report in "تومان" or "هزار میلیارد تومان"
+   575→   575→// LLM sometimes fails to convert to "میلیارد ریال" correctly
+   576→   576→function validateAndCorrectUnits(data: LLMRawExtract, listedCapital: number): LLMRawExtract | null {
+   577→   577→  const d = JSON.parse(JSON.stringify(data)) as LLMRawExtract;
+   578→   578→  const rev = d.incomeStatement.revenue;
+   579→   579→
+   580→   580→  // Sanity check: reject clearly wrong data
+   581→   581→  // Largest Iranian company (فولاد) has revenue ~3,000,000 میلیارد ریال
+   582→   582→  // Smallest listed company: ~100 میلیارد ریال
+   583→   583→  if (rev <= 0 || rev > 20_000_000) {
+   584→   584→    console.log(`[Unit Fix] Revenue ${rev} out of reasonable range (100 - 20,000,000), rejecting`);
+   585→   585→    return null;
+   586→   586→  }
+   587→   587→
+   588→   588→  // Auto-correct: if revenue > 5,000,000 میلیارد ریال, likely unit wasn't converted
+   589→   589→  if (rev > 5_000_000) {
+   590→   590→    // Try /10 (میلیارد تومان → میلیارد ریال)
+   591→   591→    const t1 = rev / 10;
+   592→   592→    if (t1 >= 100 && t1 <= 5_000_000) {
+   593→   593→      console.log(`[Unit Fix] Revenue ${rev} → /10 → ${t1} (assume میلیارد تومان)`);
+   594→   594→      scaleObject(d.incomeStatement, 0.1);
+   595→   595→      scaleObject(d.balanceSheet, 0.1);
+   596→   596→      scaleObject(d.cashFlow, 0.1);
+   597→   597→      scalePeriods(d.periods, 0.1);
+   598→   598→    } else {
+   599→   599→      // Try /10000 (هزار میلیارد تومان → میلیارد ریال)
+   600→   600→      const t2 = rev / 10000;
+   601→   601→      if (t2 >= 100 && t2 <= 5_000_000) {
+   602→   602→        console.log(`[Unit Fix] Revenue ${rev} → /10000 → ${t2} (assume هزار میلیارد تومان)`);
+   603→   603→        scaleObject(d.incomeStatement, 0.0001);
+   604→   604→        scaleObject(d.balanceSheet, 0.0001);
+   605→   605→        scaleObject(d.cashFlow, 0.0001);
+   606→   606→        scalePeriods(d.periods, 0.0001);
+   607→   607→      } else {
+   608→   608→        console.log(`[Unit Fix] Revenue ${rev} uncorrectable, rejecting`);
+   609→   609→        return null;
+   610→   610→      }
+   611→   611→  }
+   612→   612→
+   613→   613→  // Fix shares from TSETMC
+   614→   614→  if ((!d.incomeStatement.sharesOutstanding || d.incomeStatement.sharesOutstanding < 1000) && listedCapital > 0) {
+   615→   615→    d.incomeStatement.sharesOutstanding = listedCapital;
+   616→   616→  }
+   617→   617→
+   618→   618→  // Calculate EPS if missing
+   619→   619→  if (d.incomeStatement.eps <= 0 && d.incomeStatement.netProfit > 0 && d.incomeStatement.sharesOutstanding > 0) {
+   620→   620→    d.incomeStatement.eps = Math.round(d.incomeStatement.netProfit * 1e9 / d.incomeStatement.sharesOutstanding);
+   621→   621→  }
+   622→   622→
+   623→   623→  // Fix fiscal year
+   624→   624→  if (d.fiscalYear && d.fiscalYear.length <= 2) {
+   625→   625→    d.fiscalYear = '۱۴۰' + d.fiscalYear;
+   626→   626→  }
+   627→   627→
+   628→   628→  return d;
+   629→   629→}
+   630→   630→
+   631→   631→function scaleObject(obj: Record<string, number>, factor: number) {
+   632→   632→  for (const key of Object.keys(obj)) {
+   633→   633→    if (typeof obj[key] === 'number' && obj[key] !== 0) {
+   634→   634→      obj[key] = Math.round(obj[key] * factor * 100) / 100;
+   635→   635→    }
+   636→   636→  }
+   637→   637→}
+   638→   638→
+   639→   639→function scalePeriods(periods: { revenue: number; netProfit: number; grossProfit: number; eps: number }[], factor: number) {
+   640→   640→  for (const p of periods) {
+   641→   641→    p.revenue = Math.round(p.revenue * factor * 100) / 100;
+   642→   642→    p.netProfit = Math.round(p.netProfit * factor * 100) / 100;
+   643→   643→    p.grossProfit = Math.round(p.grossProfit * factor * 100) / 100;
+   644→   644→    // EPS stays in ریال, no scaling
+   645→   645→  }
+   646→   646→}
+   647→   647→
+   648→   648→// ---- Main Pipeline ----
+   649→   649→export async function fetchFinancialData(symbol: string): Promise<FinancialData> {
+   650→   650→  const normalizedSymbol = symbol.trim();
+   651→   651→
+   652→   652→  // Check cache
+   653→   653→  const cached = getCached(normalizedSymbol);
+   654→   654→  if (cached) {
+   655→   655→    return { ...cached, codalMeta: { ...cached.codalMeta, source: 'codal' as const } };
+   656→   656→  }
+   657→   657→
+   658→   658→  console.log(`[Pipeline] Starting for: ${normalizedSymbol}`);
+   659→   659→
+   660→   660→  // === Step 0: Get official company identity from TSETMC ===
+   661→   661→  console.log(`[Pipeline] Looking up company on TSETMC...`);
+   662→   662→  const tsetmcInfo = await getCompanyFromTsetmc(normalizedSymbol);
+   663→   663→  const officialName = tsetmcInfo?.name || '';
+   664→   664→  const listedCapital = tsetmcInfo?.listedCapital || 0;
+   665→   665→  console.log(`[Pipeline] TSETMC: ${officialName || 'not found'}, capital: ${listedCapital}`);
+   666→   666→
+   667→   667→  // === Step 1: Search Codal for reports ===
+   668→   668→  const { reports, companyName: codalCompanyName, symbolMatched } = await searchCodalReports(normalizedSymbol, officialName);
+   669→   669→  console.log(`[Pipeline] Codal search: ${reports.length} reports, company: ${codalCompanyName}`);
+   670→   670→
+   671→   671→  const companyName = codalCompanyName;
+   672→   672→
+   673→   673→  // === Step 2: Scrape real financial articles from the web ===
+   674→   674→  console.log(`[Pipeline] Scraping web articles for: ${companyName}...`);
+   675→   675→  const { articles, searchSnippets } = await scrapeFinancialArticles(normalizedSymbol, companyName);
+   676→   676→  console.log(`[Pipeline] Found ${articles.length} articles with financial data`);
+   677→   677→
+   678→   678→  // === Step 3: Extract structured data using LLM with real article context ===
+   679→   679→  let llmData: LLMRawExtract | null = null;
+   680→   680→
+   681→   681→  if (articles.length > 0 || searchSnippets.length > 200) {
+   682→   682→    console.log(`[Pipeline] Extracting from ${articles.length} articles + search snippets...`);
+   683→   683→    llmData = await extractWithRealContext(normalizedSymbol, companyName, articles, searchSnippets, listedCapital);
+   684→   684→  }
+   685→   685→
+   686→   686→  // === Step 4: Fallback to LLM knowledge if web scraping failed ===
+   687→   687→  if (!llmData) {
+   688→   688→    console.log(`[Pipeline] Web extraction failed, using LLM knowledge fallback...`);
+   689→   689→    llmData = await extractFinancialDataViaLLMFallback(normalizedSymbol, companyName);
+   690→   690→  }
+   691→   691→
+   692→   692→  if (!llmData) {
+   693→   693→    throw new Error('DATA_EXTRACTION_FAILED');
+   694→   694→  }
+   695→   695→
+   696→   696→  // === Step 4.5: Validate & auto-correct unit conversion ===
+   697→   697→  const validated = validateAndCorrectUnits(llmData, listedCapital);
+   698→   698→  if (!validated) {
+   699→   699→    console.log('[Pipeline] Data failed sanity check after unit correction');
+   700→   700→    throw new Error('DATA_EXTRACTION_FAILED');
+   701→   701→  }
+   702→   702→  llmData = validated;
+   703→   703→
+   704→   704→  console.log(`[Pipeline] Final: revenue=${llmData.incomeStatement.revenue}, netProfit=${llmData.incomeStatement.netProfit}, year=${llmData.fiscalYear}, shares=${llmData.incomeStatement.sharesOutstanding}`);
+   705→   705→
+   706→   706→  // === Step 5: Calculate derived metrics ===
+   707→   707→  const calcInput: RawFinancialData = {
+   708→   708→    revenue: llmData.incomeStatement.revenue,
+   709→   709→    costOfGoodsSold: llmData.incomeStatement.costOfGoodsSold,
+   710→   710→    grossProfit: llmData.incomeStatement.grossProfit,
+   711→   711→    operatingExpenses: llmData.incomeStatement.operatingExpenses,
+   712→   712→    financialExpenses: llmData.incomeStatement.financialExpenses,
+   713→   713→    operatingProfit: llmData.incomeStatement.operatingProfit,
+   714→   714→    netProfit: llmData.incomeStatement.netProfit,
+   715→   715→    eps: llmData.incomeStatement.eps,
+   716→   716→    sharesOutstanding: llmData.incomeStatement.sharesOutstanding,
+   717→   717→    totalAssets: llmData.balanceSheet.totalAssets,
+   718→   718→    currentAssets: llmData.balanceSheet.currentAssets,
+   719→   719→    inventory: llmData.balanceSheet.inventory,
+   720→   720→    cashAndEquivalents: llmData.balanceSheet.cashAndEquivalents,
+   721→   721→    receivables: llmData.balanceSheet.receivables,
+   722→   722→    fixedAssets: llmData.balanceSheet.fixedAssets,
+   723→   723→    totalLiabilities: llmData.balanceSheet.totalLiabilities,
+   724→   724→    currentLiabilities: llmData.balanceSheet.currentLiabilities,
+   725→   725→    longTermDebt: llmData.balanceSheet.longTermDebt,
+   726→   726→    shortTermDebt: llmData.balanceSheet.shortTermDebt,
+   727→   727→    totalEquity: llmData.balanceSheet.totalEquity,
+   728→   728→    retainedEarnings: llmData.balanceSheet.retainedEarnings,
+   729→   729→    operatingCashFlow: llmData.cashFlow.operatingCashFlow,
+   730→   730→    investingCashFlow: llmData.cashFlow.investingCashFlow,
+   731→   731→    financingCashFlow: llmData.cashFlow.financingCashFlow,
+   732→   732→    periods: llmData.periods,
+   733→   733→    marketPrice: llmData.marketPrice,
+   734→   734→  };
+   735→   735→
+   736→   736→  const calculated = calculateFinancialMetrics(calcInput);
+   737→   737→
+   738→   738→  // === Step 6: Build metadata ===
+   739→   739→  const dataSources = llmData.dataSources || [];
+   740→   740→  const hasRealData = articles.length > 0;
+   741→   741→
+   742→   742→  const codalMeta: CodalMeta = {
+   743→   743→    source: 'codal',
+   744→   744→    totalReportsFound: reports.length,
+   745→   745→    latestReportTitle: reports[0]?.title || `صورت مالی ${llmData.fiscalYear}`,
+   746→   746→    reports,
+   747→   747→  };
+   748→   748→
+   749→   749→  // === Step 7: Transform & cache ===
+   750→   750→  const data = transformToFinancialData(llmData, codalMeta, calculated);
+   751→   751→  setCache(normalizedSymbol, data);
+   752→   752→
+   753→   753→  return data;
+   754→   754→}
+   755→   755→
+   756→   756→// Export for testing
+   757→   757→export { parseCodalSearchXml, type CodalLetterDto };
+   758→   758→

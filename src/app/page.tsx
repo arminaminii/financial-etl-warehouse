@@ -1,387 +1,553 @@
-'use client'
+'use client';
 
-import { useState } from 'react'
+import { useState, useCallback, useRef, useEffect } from 'react';
+import { motion, AnimatePresence } from 'framer-motion';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { Skeleton } from '@/components/ui/skeleton';
+import { StockSymbol } from '@/lib/popular-symbols';
+import {
+  Search,
+  LayoutGrid,
+  TrendingUp,
+  Coins,
+  Package,
+  Landmark,
+  GitBranch,
+  HeartPulse,
+  Wallet,
+  Workflow,
+  Menu,
+  X,
+  ArrowRightLeft,
+  Database,
+  BrainCircuit,
+  CheckCircle2,
+  AlertCircle,
+} from 'lucide-react';
+import { FinancialData, DashboardTab, DASHBOARD_TABS, AnnualData, YearlyData, ProductSegment } from '@/lib/financial-types';
+import CommandCenter from '@/components/financial/dashboards/CommandCenter';
+import PnLWaterfall from '@/components/financial/dashboards/PnLWaterfall';
+import WorkingCapital from '@/components/financial/dashboards/WorkingCapital';
+import CostStructure from '@/components/financial/dashboards/CostStructure';
+import FinancialEngineering from '@/components/financial/dashboards/FinancialEngineering';
+import DupontModel from '@/components/financial/dashboards/DupontModel';
+import RiskHealth from '@/components/financial/dashboards/RiskHealth';
+import ValuationBridge from '@/components/financial/dashboards/ValuationBridge';
+import RevenueSankey from '@/components/financial/dashboards/RevenueSankey';
+import CodalInfoBar from '@/components/financial/CodalInfoBar';
 
-type Page = 'home' | 'about' | 'contact' | 'login' | 'register' | 'profile'
+const ICON_MAP: Record<string, React.ElementType> = {
+  LayoutGrid,
+  TrendingUp,
+  Coins,
+  Package,
+  Landmark,
+  GitBranch,
+  HeartPulse,
+  Wallet,
+  Workflow,
+};
+
+type PipelineStep = 'idle' | 'searching' | 'extracting' | 'calculating' | 'done' | 'error';
+
+const PIPELINE_LABELS: Record<PipelineStep, string> = {
+  idle: '',
+  searching: 'جستجو در کدال و منابع مالی...',
+  extracting: 'خواندن مقالات و استخراج داده‌ها...',
+  calculating: 'محاسبه شاخص‌ها و نسبت‌ها...',
+  done: 'آماده',
+  error: 'خطا',
+};
 
 export default function Home() {
-  const [page, setPage] = useState<Page>('home')
-  const [mobileMenu, setMobileMenu] = useState(false)
+  const [searchQuery, setSearchQuery] = useState('');
+  const [loading, setLoading] = useState(false);
+  const [pipelineStep, setPipelineStep] = useState<PipelineStep>('idle');
+  const [activeTab, setActiveTab] = useState<DashboardTab>('command-center');
+  const [financialData, setFinancialData] = useState<FinancialData | null>(null);
+  const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [suggestions, setSuggestions] = useState<StockSymbol[]>([]);
+  const [showSuggestions, setShowSuggestions] = useState(false);
+  const [selectedIdx, setSelectedIdx] = useState(-1);
+  const searchRef = useRef<HTMLInputElement>(null);
+  const debounceRef = useRef<NodeJS.Timeout | null>(null);
 
-  const navigate = (p: Page) => {
-    setPage(p)
-    setMobileMenu(false)
-    window.scrollTo(0, 0)
-  }
+  const handleSearch = useCallback(async (query?: string) => {
+    const q = (query || searchQuery).trim();
+    if (!q) return;
+    setLoading(true);
+    setError(null);
+    setPipelineStep('searching');
 
-  return (
-    <div className="bg-gray-50 text-gray-800 min-h-screen flex flex-col" dir="rtl" style={{ fontFamily: "'Vazirmatn', system-ui, sans-serif" }}>
-      {/* ===== NAVBAR ===== */}
-      <nav className="bg-white border-b border-gray-200 sticky top-0 z-50 backdrop-blur-sm bg-white/95">
-        <div className="max-w-7xl mx-auto px-4">
-          <div className="flex items-center justify-between h-16">
-            <button onClick={() => navigate('home')} className="flex items-center gap-2 cursor-pointer">
-              <span className="text-2xl">🚀</span>
-              <span className="text-xl font-bold text-gray-900">سایت من</span>
-            </button>
-            <div className="hidden md:flex items-center gap-1">
-              {[
-                { p: 'home' as Page, label: 'صفحه اصلی' },
-                { p: 'about' as Page, label: 'درباره ما' },
-                { p: 'contact' as Page, label: 'تماس' },
-              ].map(item => (
-                <button key={item.p} onClick={() => navigate(item.p)}
-                  className={`px-4 py-2 rounded-lg font-medium transition-all ${page === item.p ? 'text-emerald-600 bg-emerald-50' : 'text-gray-600 hover:text-emerald-600 hover:bg-emerald-50'}`}>
-                  {item.label}
-                </button>
-              ))}
+    try {
+      const response = await fetch(`/api/codal?symbol=${encodeURIComponent(q)}`);
+
+      if (!response.ok) {
+        throw new Error('خطا در دریافت اطلاعات از سرور');
+      }
+
+      setPipelineStep('extracting');
+      const json = await response.json();
+
+      // Handle API-level errors
+      if (json.error) {
+        throw new Error(json.message || 'خطا در دریافت داده');
+      }
+
+      const data: FinancialData = json;
+
+      setPipelineStep('calculating');
+      // Brief delay for UI feedback
+      await new Promise(r => setTimeout(r, 300));
+
+      setPipelineStep('done');
+      setFinancialData(data);
+      setActiveTab('command-center');
+      setSidebarOpen(false);
+    } catch {
+      setError('خطا در ارتباط با سرور. لطفاً دوباره تلاش کنید.');
+      setPipelineStep('error');
+    } finally {
+      setLoading(false);
+      // Reset pipeline step after a delay
+      setTimeout(() => setPipelineStep('idle'), 2000);
+    }
+  }, [searchQuery]);
+
+  const handleChangeSymbol = () => {
+    setFinancialData(null);
+    setSearchQuery('');
+    setError(null);
+    setPipelineStep('idle');
+    setShowSuggestions(false);
+  };
+
+  // Autocomplete
+  const fetchSuggestions = useCallback(async (q: string) => {
+    if (q.length < 1) { setSuggestions([]); setShowSuggestions(false); return; }
+    try {
+      const res = await fetch(`/api/symbols?q=${encodeURIComponent(q)}`);
+      const data: StockSymbol[] = await res.json();
+      setSuggestions(data);
+      setShowSuggestions(data.length > 0);
+      setSelectedIdx(-1);
+    } catch { setSuggestions([]); }
+  }, []);
+
+  const handleInputChange = (value: string) => {
+    setSearchQuery(value);
+    setSelectedIdx(-1);
+    if (debounceRef.current) clearTimeout(debounceRef.current);
+    debounceRef.current = setTimeout(() => fetchSuggestions(value), 200);
+  };
+
+  const handleSelectSuggestion = (s: StockSymbol) => {
+    setSearchQuery(s.symbol);
+    setShowSuggestions(false);
+    setSuggestions([]);
+    handleSearch(s.symbol);
+  };
+
+  const handleKeyDown = (e: React.KeyboardEvent) => {
+    if (showSuggestions && suggestions.length > 0) {
+      if (e.key === 'ArrowDown') { e.preventDefault(); setSelectedIdx(p => Math.min(p + 1, suggestions.length - 1)); return; }
+      if (e.key === 'ArrowUp') { e.preventDefault(); setSelectedIdx(p => Math.max(p - 1, -1)); return; }
+      if (e.key === 'Enter' && selectedIdx >= 0) { e.preventDefault(); handleSelectSuggestion(suggestions[selectedIdx]); return; }
+    }
+    if (e.key === 'Enter') handleSearch();
+  };
+
+  useEffect(() => {
+    const handler = () => { setShowSuggestions(false); setSelectedIdx(-1); };
+    document.addEventListener('click', handler);
+    return () => document.removeEventListener('click', handler);
+  }, []);
+
+  // Search Screen
+  if (!financialData) {
+    return (
+      <div className="min-h-screen flex items-center justify-center p-4">
+        <motion.div
+          initial={{ opacity: 0, y: 20 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.5 }}
+          className="w-full max-w-md"
+        >
+          {/* Logo / Title */}
+          <div className="text-center mb-8">
+            <div className="inline-flex items-center justify-center w-20 h-20 rounded-2xl mb-4" style={{ background: 'rgba(56,189,248,0.1)', border: '1px solid rgba(56,189,248,0.2)' }}>
+              <svg className="w-10 h-10" style={{ color: 'var(--c-blue)' }} fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.5}>
+                <path strokeLinecap="round" strokeLinejoin="round" d="M3 13.125C3 12.504 3.504 12 4.125 12h2.25c.621 0 1.125.504 1.125 1.125v6.75C7.5 20.496 6.996 21 6.375 21h-2.25A1.125 1.125 0 013 19.875v-6.75zM9.75 8.625c0-.621.504-1.125 1.125-1.125h2.25c.621 0 1.125.504 1.125 1.125v11.25c0 .621-.504 1.125-1.125 1.125h-2.25a1.125 1.125 0 01-1.125-1.125V8.625zM16.5 4.125c0-.621.504-1.125 1.125-1.125h2.25C20.496 3 21 3.504 21 4.125v15.75c0 .621-.504 1.125-1.125 1.125h-2.25a1.125 1.125 0 01-1.125-1.125V4.125z" />
+              </svg>
             </div>
-            <div className="flex items-center gap-3">
-              {page === 'profile' ? (
-                <>
-                  <span className="hidden sm:flex items-center gap-2 px-3 py-1.5 rounded-lg text-gray-600 bg-emerald-50">
-                    <span className="w-8 h-8 bg-emerald-100 text-emerald-600 rounded-full flex items-center justify-center text-sm font-bold">ا</span>
-                    <span className="text-sm font-medium">کاربر</span>
-                  </span>
-                  <button onClick={() => navigate('login')} className="px-4 py-2 text-sm font-medium text-gray-500 hover:text-red-600 transition-colors">خروج</button>
-                </>
-              ) : (
-                <>
-                  <button onClick={() => navigate('login')} className="px-4 py-2 text-sm font-medium text-gray-600 hover:text-emerald-600 transition-colors">ورود</button>
-                  <button onClick={() => navigate('register')} className="px-5 py-2 bg-emerald-600 text-white text-sm font-medium rounded-xl hover:bg-emerald-700 transition-colors">ثبت‌نام</button>
-                </>
-              )}
-              <button onClick={() => setMobileMenu(!mobileMenu)} className="md:hidden p-2 rounded-lg hover:bg-gray-100 transition-colors">
-                <svg className="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d={mobileMenu ? "M6 18L18 6M6 6l12 12" : "M4 6h16M4 12h16M4 18h16"} />
-                </svg>
-              </button>
-            </div>
+            <h1 className="text-2xl font-black text-white mb-2">ترمینال تحلیل مالی</h1>
+            <p className="text-sm text-[var(--text-sub)]">تحلیل داده‌های حسابرسی شده از سامانه کدال</p>
           </div>
-          {mobileMenu && (
-            <div className="md:hidden pb-4 space-y-1">
-              {[
-                { p: 'home' as Page, label: 'صفحه اصلی' },
-                { p: 'about' as Page, label: 'درباره ما' },
-                { p: 'contact' as Page, label: 'تماس' },
-                { p: 'login' as Page, label: 'ورود' },
-                { p: 'register' as Page, label: 'ثبت‌نام' },
-              ].map(item => (
-                <button key={item.p} onClick={() => navigate(item.p)}
-                  className={`block w-full text-right px-4 py-2.5 rounded-lg font-medium transition-all ${page === item.p ? 'text-emerald-600 bg-emerald-50' : 'text-gray-600 hover:text-emerald-600 hover:bg-emerald-50'}`}>
-                  {item.label}
-                </button>
-              ))}
-            </div>
-          )}
-        </div>
-      </nav>
 
-      {/* ===== MAIN CONTENT ===== */}
-      <main className="flex-1">
-        {page === 'home' && <HomePage navigate={navigate} />}
-        {page === 'about' && <AboutPage />}
-        {page === 'contact' && <ContactPage />}
-        {page === 'login' && <LoginPage navigate={navigate} />}
-        {page === 'register' && <RegisterPage navigate={navigate} />}
-        {page === 'profile' && <ProfilePage />}
-      </main>
-
-      {/* ===== FOOTER ===== */}
-      <footer className="bg-gray-900 text-gray-300 mt-auto">
-        <div className="max-w-7xl mx-auto px-4 py-12">
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-8">
-            <div>
-              <button onClick={() => navigate('home')} className="flex items-center gap-2 mb-4 cursor-pointer">
-                <span className="text-2xl">🚀</span>
-                <span className="text-xl font-bold text-white">سایت من</span>
-              </button>
-              <p className="text-gray-400 leading-relaxed">وب‌سایت حرفه‌ای ساخته شده با فریم‌ورک جنگو و پایتون.</p>
+          {/* Search Card */}
+          <div className="p-6 rounded-xl" style={{ background: 'var(--bg-card)', border: '1px solid var(--border-fin)' }}>
+            <div className="flex items-center gap-2 mb-4">
+              <svg className="w-5 h-5" style={{ color: 'var(--c-blue)' }} fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+                <path strokeLinecap="round" strokeLinejoin="round" d="M21 21l-5.197-5.197m0 0A7.5 7.5 0 105.196 5.196a7.5 7.5 0 0010.607 10.607z" />
+              </svg>
+              <span className="text-sm font-bold text-white">جستجوی نماد بورسی</span>
             </div>
-            <div>
-              <h3 className="text-white font-bold mb-4">لینک‌ها</h3>
-              <ul className="space-y-2">
-                <li><button onClick={() => navigate('home')} className="hover:text-emerald-400 transition-colors cursor-pointer">صفحه اصلی</button></li>
-                <li><button onClick={() => navigate('about')} className="hover:text-emerald-400 transition-colors cursor-pointer">درباره ما</button></li>
-                <li><button onClick={() => navigate('contact')} className="hover:text-emerald-400 transition-colors cursor-pointer">تماس با ما</button></li>
-              </ul>
-            </div>
-            <div>
-              <h3 className="text-white font-bold mb-4">اطلاعات</h3>
-              <ul className="space-y-2 text-gray-400">
-                <li>پایتون / جنگو</li>
-                <li>تهران، ایران</li>
-                <li dir="ltr" className="text-right">info@example.com</li>
-              </ul>
-            </div>
-          </div>
-          <div className="border-t border-gray-800 mt-10 pt-6 text-center text-gray-500 text-sm">
-            <p>تمامی حقوق محفوظ است &copy; {new Date().getFullYear()}</p>
-          </div>
-        </div>
-      </footer>
-    </div>
-  )
-}
 
-/* ============================================================
-   PAGES
-   ============================================================ */
-
-function HomePage({ navigate }: { navigate: (p: Page) => void }) {
-  return (
-    <>
-      {/* Hero */}
-      <section className="bg-gradient-to-bl from-emerald-600 to-teal-700 text-white">
-        <div className="max-w-7xl mx-auto px-4 py-24 md:py-36">
-          <div className="max-w-3xl">
-            <h1 className="text-4xl md:text-6xl font-extrabold leading-tight mb-6">
-              وب‌سایت حرفه‌ای شما<br />
-              <span className="text-emerald-200">با جنگو (Django)</span>
-            </h1>
-            <p className="text-lg md:text-xl text-emerald-100 mb-8 leading-relaxed">
-              یک پایه قدرتمند برای ساخت هر نوع وب‌سایت. شامل احراز هویت،
-              مدیریت کاربران، قالب‌های واکنش‌گرا و بهترین شیوه‌های توسعه.
-            </p>
-            <div className="flex flex-wrap gap-4">
-              <button onClick={() => navigate('about')}
-                className="inline-block bg-white text-emerald-700 font-semibold px-8 py-3 rounded-xl hover:bg-emerald-50 transition-all hover:shadow-lg cursor-pointer">
-                درباره ما
-              </button>
-              <button onClick={() => navigate('contact')}
-                className="inline-block border-2 border-white text-white font-semibold px-8 py-3 rounded-xl hover:bg-white/10 transition-all cursor-pointer">
-                تماس با ما
-              </button>
-            </div>
-          </div>
-        </div>
-      </section>
-
-      {/* Features */}
-      <section className="py-20">
-        <div className="max-w-7xl mx-auto px-4">
-          <div className="text-center mb-16">
-            <h2 className="text-3xl md:text-4xl font-bold text-gray-900 mb-4">ویژگی‌های پروژه</h2>
-            <p className="text-gray-500 text-lg">هر آنچه برای شروع یک پروژه حرفه‌ای نیاز دارید</p>
-          </div>
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-8">
-            {[
-              { icon: '🔐', title: 'احراز هویت کامل', desc: 'سیستم ثبت‌نام، ورود، خروج و مدیریت پروفایل کاربران با مدل سفارشی.' },
-              { icon: '🎨', title: 'طراحی واکنش‌گرا', desc: 'قالب‌های آماده با Tailwind CSS و پشتیبانی کامل از زبان فارسی و RTL.' },
-              { icon: '🐳', title: 'آماده داکر', desc: 'فایل‌های Docker و docker-compose برای استقرار آسان روی هر سروری.' },
-              { icon: '⚙️', title: 'تنظیمات مجزا', desc: 'تنظیمات مجزا برای محیط توسعه و تولید با مدیریت متغیرهای محیطی.' },
-              { icon: '🛡️', title: 'امنیت بالا', desc: 'HSTS، CSRF Protection، XSS Filtering و سایر تدابیر امنیتی برای محیط تولید.' },
-              { icon: '🚀', title: 'آماده استقرار', desc: 'Gunicorn، WhiteNoise، Compressor و تنظیمات بهینه برای سرورهای واقعی.' },
-            ].map((f, i) => (
-              <div key={i} className="bg-white p-8 rounded-2xl shadow-sm hover:shadow-xl transition-shadow border border-gray-100">
-                <div className="w-14 h-14 bg-emerald-100 text-emerald-600 rounded-xl flex items-center justify-center text-2xl mb-5">{f.icon}</div>
-                <h3 className="text-xl font-bold text-gray-900 mb-3">{f.title}</h3>
-                <p className="text-gray-500 leading-relaxed">{f.desc}</p>
+            <div className="relative">
+              <div className="flex gap-2">
+                <Input
+                  ref={searchRef}
+                  placeholder="نام شرکت یا نماد بورسی..."
+                  value={searchQuery}
+                  onChange={(e) => handleInputChange(e.target.value)}
+                  onKeyDown={handleKeyDown}
+                  onFocus={() => { if (suggestions.length > 0) setShowSuggestions(true); }}
+                  className="bg-[rgba(0,0,0,0.3)] border-[var(--border-fin)] text-white placeholder:text-[var(--text-sub)] focus:border-[var(--c-blue)] h-11 text-right"
+                  dir="rtl"
+                  disabled={loading}
+                  autoComplete="off"
+                />
+                <Button
+                  onClick={() => handleSearch()}
+                  disabled={loading || !searchQuery.trim()}
+                  className="h-11 px-6 font-bold gap-2"
+                  style={{ background: 'var(--c-blue)', color: '#0b1120' }}
+                >
+                  {loading ? (
+                    <svg className="w-4 h-4 animate-spin" fill="none" viewBox="0 0 24 24">
+                      <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
+                      <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" />
+                    </svg>
+                  ) : (
+                    <Search className="w-4 h-4" />
+                  )}
+                  <span className="hidden sm:inline">تحلیل</span>
+                </Button>
               </div>
-            ))}
-          </div>
-        </div>
-      </section>
-    </>
-  )
-}
 
-function AboutPage() {
-  return (
-    <>
-      <section className="bg-gradient-to-bl from-emerald-600 to-teal-700 text-white py-16">
-        <div className="max-w-7xl mx-auto px-4 text-center">
-          <h1 className="text-4xl md:text-5xl font-extrabold mb-4">درباره ما</h1>
-          <p className="text-emerald-100 text-lg">کمی بیشتر درباره این پروژه بدانید</p>
-        </div>
-      </section>
-      <section className="py-20">
-        <div className="max-w-4xl mx-auto px-4">
-          <div className="bg-white rounded-2xl shadow-sm p-8 md:p-12 border border-gray-100">
-            <h2 className="text-2xl font-bold text-gray-900 mb-6">پروژه جنگو - پایه حرفه‌ای</h2>
-            <div className="text-gray-600 leading-relaxed space-y-4">
-              <p>این پروژه یک پایه (boilerplate) کامل و حرفه‌ای برای ساخت وب‌سایت با فریم‌ورک <strong>جنگو (Django 5.1+)</strong> و زبان برنامه‌نویسی <strong>پایتون</strong> است.</p>
-              <p>تمام نیازمندی‌های یک پروژه واقعی از جمله سیستم احراز هویت، مدیریت کاربران، قالب‌های واکنش‌گرا، پشتیبانی از زبان فارسی و تنظیمات داکر در آن گنجانده شده.</p>
-              <h3 className="text-xl font-bold text-gray-900 mt-8 mb-4">تکنولوژی‌ها</h3>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                {['Python 3.12+', 'Django 5.1+', 'Tailwind CSS', 'Docker & Docker Compose', 'Gunicorn (Production)', 'SQLite / PostgreSQL'].map((t, i) => (
-                  <div key={i} className="flex items-center gap-3 p-3 bg-gray-50 rounded-lg">
-                    <span className="text-emerald-500 font-bold text-lg">●</span>
-                    <span>{t}</span>
-                  </div>
+              {/* Autocomplete Dropdown */}
+              <AnimatePresence>
+                {showSuggestions && suggestions.length > 0 && !loading && (
+                  <motion.div
+                    initial={{ opacity: 0, y: -4 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    exit={{ opacity: 0, y: -4 }}
+                    transition={{ duration: 0.15 }}
+                    className="absolute top-full left-0 right-0 mt-1 rounded-lg overflow-hidden z-50"
+                    style={{ background: 'var(--bg-card)', border: '1px solid var(--border-fin)' }}
+                  >
+                    {suggestions.map((s, i) => (
+                      <button
+                        key={s.symbol}
+                        onClick={(e) => { e.stopPropagation(); handleSelectSuggestion(s); }}
+                        onMouseEnter={() => setSelectedIdx(i)}
+                        className={`w-full px-4 py-2.5 text-right flex items-center justify-between gap-3 transition-colors ${
+                          i === selectedIdx ? 'bg-[rgba(56,189,248,0.15)]' : 'hover:bg-white/5'
+                        }`}
+                      >
+                        <div className="min-w-0">
+                          <div className="text-sm font-bold text-white">{s.symbol}</div>
+                          <div className="text-xs text-[var(--text-sub)] truncate">{s.name}</div>
+                        </div>
+                        <span className="text-[10px] px-2 py-0.5 rounded flex-shrink-0" style={{ background: 'rgba(56,189,248,0.1)', color: 'var(--c-blue)' }}>
+                          {s.category}
+                        </span>
+                      </button>
+                    ))}
+                  </motion.div>
+                )}
+              </AnimatePresence>
+            </div>
+
+            {error && (
+              <div className="mt-3 p-2.5 rounded-lg text-sm flex items-center gap-2" style={{ background: 'rgba(248,113,113,0.1)', border: '1px solid rgba(248,113,113,0.2)' }}>
+                <AlertCircle className="w-4 h-4 flex-shrink-0" style={{ color: 'var(--c-red)' }} />
+                <span style={{ color: 'var(--c-red)' }}>{error}</span>
+              </div>
+            )}
+
+            {/* Pipeline Progress */}
+            {loading && (
+              <div className="mt-4 space-y-3">
+                <div className="flex items-center gap-2 text-xs">
+                  <svg className="w-3.5 h-3.5 animate-spin" style={{ color: 'var(--c-blue)' }} fill="none" viewBox="0 0 24 24">
+                    <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
+                    <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" />
+                  </svg>
+                  <span style={{ color: 'var(--c-blue)' }}>{PIPELINE_LABELS[pipelineStep]}</span>
+                </div>
+
+                {/* Step indicators */}
+                <div className="flex flex-col gap-2">
+                  {[
+                    { step: 'searching' as PipelineStep, label: 'جستجو در کدال', icon: Database },
+                    { step: 'extracting' as PipelineStep, label: 'استخراج صورت‌های مالی', icon: BrainCircuit },
+                    { step: 'calculating' as PipelineStep, label: 'محاسبه نسبت‌ها', icon: CheckCircle2 },
+                  ].map((item, i) => {
+                    const stepOrder = ['searching', 'extracting', 'calculating', 'done'];
+                    const currentIdx = stepOrder.indexOf(pipelineStep);
+                    const itemIdx = stepOrder.indexOf(item.step);
+                    const isActive = itemIdx === currentIdx;
+                    const isDone = itemIdx < currentIdx;
+                    const ItemIcon = item.icon;
+                    return (
+                      <div key={i} className="flex items-center gap-2 text-xs">
+                        <div className={`w-5 h-5 rounded-full flex items-center justify-center flex-shrink-0 transition-all ${
+                          isDone ? 'bg-[rgba(52,211,153,0.2)]' : isActive ? 'bg-[rgba(56,189,248,0.2)]' : 'bg-white/5'
+                        }`}>
+                          {isDone ? (
+                            <CheckCircle2 className="w-3 h-3" style={{ color: 'var(--c-green)' }} />
+                          ) : (
+                            <ItemIcon className={`w-3 h-3 ${isActive ? 'animate-pulse' : ''}`} style={{ color: isActive ? 'var(--c-blue)' : 'var(--text-sub)' }} />
+                          )}
+                        </div>
+                        <span className={isDone ? 'text-[var(--c-green)]' : isActive ? 'text-white font-bold' : 'text-[var(--text-sub)]'}>
+                          {item.label}
+                        </span>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            {/* Quick Examples */}
+            <div className="mt-4 pt-4 border-t border-[var(--border-fin)]">
+              <div className="text-xs text-[var(--text-sub)] mb-2">نمادهای پرکاربرد:</div>
+              <div className="flex flex-wrap gap-2">
+                {['فولاد', 'خودرو', 'فخوز', 'خگستر', 'شبندر', 'وترام'].map((sym) => (
+                  <button
+                    key={sym}
+                    onClick={() => {
+                      setSearchQuery(sym);
+                      handleSearch(sym);
+                    }}
+                    disabled={loading}
+                    className="px-3 py-1.5 rounded-md text-xs font-bold transition-all hover:scale-105 disabled:opacity-50 disabled:hover:scale-100"
+                    style={{
+                      background: 'rgba(56,189,248,0.1)',
+                      color: 'var(--c-blue)',
+                      border: '1px solid rgba(56,189,248,0.2)',
+                    }}
+                  >
+                    {sym}
+                  </button>
                 ))}
               </div>
             </div>
           </div>
-        </div>
-      </section>
-    </>
-  )
-}
 
-function ContactPage() {
+          {/* Footer Note */}
+          <p className="text-center text-xs text-[var(--text-sub)] mt-6">
+            داده‌ها از سامانه کدال و منابع مالی معتبر استخراج می‌شوند
+          </p>
+        </motion.div>
+      </div>
+    );
+  }
+
+  // Dashboard Layout
+  const renderDashboard = () => {
+    const { current, periods, products, codalMeta } = financialData;
+    const commonProps = { data: current, periods };
+
+    switch (activeTab) {
+      case 'command-center':
+        return <CommandCenter {...commonProps} products={products} />;
+      case 'pnl':
+        return <PnLWaterfall {...commonProps} />;
+      case 'working-capital':
+        return <WorkingCapital {...commonProps} />;
+      case 'cost-structure':
+        return <CostStructure {...commonProps} />;
+      case 'financial-engineering':
+        return <FinancialEngineering {...commonProps} />;
+      case 'dupont':
+        return <DupontModel {...commonProps} />;
+      case 'risk-health':
+        return <RiskHealth {...commonProps} />;
+      case 'valuation':
+        return <ValuationBridge {...commonProps} />;
+      case 'sankey':
+        return <RevenueSankey {...commonProps} products={products} />;
+      default:
+        return null;
+    }
+  };
+
+  const operationalTabs = DASHBOARD_TABS.filter((_, i) => i < 4);
+  const strategyTabs = DASHBOARD_TABS.filter((_, i) => i >= 4);
+
   return (
-    <>
-      <section className="bg-gradient-to-bl from-emerald-600 to-teal-700 text-white py-16">
-        <div className="max-w-7xl mx-auto px-4 text-center">
-          <h1 className="text-4xl md:text-5xl font-extrabold mb-4">تماس با ما</h1>
-          <p className="text-emerald-100 text-lg">ما مشتاق شنیدن نظرات شما هستیم</p>
-        </div>
-      </section>
-      <section className="py-20">
-        <div className="max-w-4xl mx-auto px-4">
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-8">
-            <div className="space-y-6">
-              {[
-                { icon: '📧', title: 'ایمیل', info: 'info@example.com' },
-                { icon: '📞', title: 'تلفن', info: '+98 912 345 6789' },
-                { icon: '📍', title: 'آدرس', info: 'ایران، تهران' },
-              ].map((c, i) => (
-                <div key={i} className="bg-white p-6 rounded-2xl shadow-sm border border-gray-100 text-center">
-                  <div className="w-12 h-12 bg-emerald-100 text-emerald-600 rounded-xl flex items-center justify-center text-xl mx-auto mb-3">{c.icon}</div>
-                  <h3 className="font-bold text-gray-900 mb-1">{c.title}</h3>
-                  <p className="text-gray-500 text-sm" dir={c.title === 'تلفن' ? 'ltr' : 'rtl'}>{c.info}</p>
-                </div>
-              ))}
+    <div className="min-h-screen flex">
+      {/* Mobile Overlay */}
+      {sidebarOpen && (
+        <div
+          className="fixed inset-0 bg-black/50 z-40 md:hidden"
+          onClick={() => setSidebarOpen(false)}
+        />
+      )}
+
+      {/* Sidebar */}
+      <aside
+        className={`fixed right-0 top-0 h-full z-50 w-[240px] overflow-y-auto transition-transform duration-300 md:translate-x-0 ${
+          sidebarOpen ? 'translate-x-0' : 'translate-x-full'
+        }`}
+        style={{ background: 'var(--bg-sidebar)', borderLeft: '1px solid var(--border-fin)' }}
+      >
+        <div className="p-4">
+          {/* Company Header */}
+          <div className="text-center mb-4 pb-3 border-b border-[var(--border-fin)]">
+            <div className="text-lg font-black text-white tracking-wide">
+              {financialData.symbol}
             </div>
-            <div className="md:col-span-2">
-              <div className="bg-white p-8 rounded-2xl shadow-sm border border-gray-100 space-y-5">
-                <div>
-                  <label className="block text-sm font-medium text-gray-700 mb-2">نام و نام خانوادگی</label>
-                  <input type="text" className="w-full px-4 py-3 border border-gray-300 rounded-xl focus:ring-2 focus:ring-emerald-500 focus:border-transparent outline-none transition-all" placeholder="نام خود را وارد کنید" />
-                </div>
-                <div>
-                  <label className="block text-sm font-medium text-gray-700 mb-2">ایمیل</label>
-                  <input type="email" dir="ltr" className="w-full px-4 py-3 border border-gray-300 rounded-xl focus:ring-2 focus:ring-emerald-500 focus:border-transparent outline-none transition-all text-left" placeholder="example@email.com" />
-                </div>
-                <div>
-                  <label className="block text-sm font-medium text-gray-700 mb-2">پیام</label>
-                  <textarea rows={5} className="w-full px-4 py-3 border border-gray-300 rounded-xl focus:ring-2 focus:ring-emerald-500 focus:border-transparent outline-none transition-all resize-none" placeholder="پیام خود را بنویسید..." />
-                </div>
-                <button className="w-full bg-emerald-600 text-white font-semibold py-3 rounded-xl hover:bg-emerald-700 transition-colors focus:ring-4 focus:ring-emerald-300 cursor-pointer">
-                  ارسال پیام
+            {financialData.companyName && financialData.companyName !== financialData.symbol && (
+              <div className="text-xs text-[var(--text-sub)] mt-1">{financialData.companyName}</div>
+            )}
+            <div className="text-xs mt-1" style={{ color: 'var(--c-blue)' }}>
+              Financial Terminal
+            </div>
+          </div>
+
+          {/* Operational Dashboards */}
+          <div className="mb-4">
+            <div className="text-xs text-[var(--text-sub)] font-bold mb-2 px-2">
+              داشبوردهای عملیاتی
+            </div>
+            {operationalTabs.map((tab) => {
+              const Icon = ICON_MAP[tab.icon];
+              return (
+                <button
+                  key={tab.id}
+                  onClick={() => {
+                    setActiveTab(tab.id);
+                    setSidebarOpen(false);
+                  }}
+                  className={`w-full px-3 py-2.5 mb-1 rounded-md text-right text-sm flex items-center gap-2 transition-colors ${
+                    activeTab === tab.id
+                      ? 'font-bold'
+                      : 'text-[var(--text-sub)] hover:bg-white/5 hover:text-white'
+                  }`}
+                  style={
+                    activeTab === tab.id
+                      ? {
+                          background: 'rgba(56,189,248,0.15)',
+                          color: 'var(--c-blue)',
+                          borderRight: '3px solid var(--c-blue)',
+                        }
+                      : { borderRight: '3px solid transparent' }
+                  }
+                >
+                  {Icon && <Icon className="w-4 h-4 flex-shrink-0" />}
+                  <span>{tab.label}</span>
                 </button>
+              );
+            })}
+          </div>
+
+          {/* Strategy Dashboards */}
+          <div className="mb-4">
+            <div className="text-xs text-[var(--text-sub)] font-bold mb-2 px-2">
+              مهندسی و استراتژی
+            </div>
+            {strategyTabs.map((tab) => {
+              const Icon = ICON_MAP[tab.icon];
+              return (
+                <button
+                  key={tab.id}
+                  onClick={() => {
+                    setActiveTab(tab.id);
+                    setSidebarOpen(false);
+                  }}
+                  className={`w-full px-3 py-2.5 mb-1 rounded-md text-right text-sm flex items-center gap-2 transition-colors ${
+                    activeTab === tab.id
+                      ? 'font-bold'
+                      : 'text-[var(--text-sub)] hover:bg-white/5 hover:text-white'
+                  }`}
+                  style={
+                    activeTab === tab.id
+                      ? {
+                          background: 'rgba(56,189,248,0.15)',
+                          color: 'var(--c-blue)',
+                          borderRight: '3px solid var(--c-blue)',
+                        }
+                      : { borderRight: '3px solid transparent' }
+                  }
+                >
+                  {Icon && <Icon className="w-4 h-4 flex-shrink-0" />}
+                  <span>{tab.label}</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      </aside>
+
+      {/* Main Content */}
+      <main className="flex-1 md:mr-[240px] min-h-screen">
+        {/* Top Header */}
+        <div className="sticky top-0 z-30 px-4 md:px-6 py-3 flex items-center justify-between border-b border-[var(--border-fin)]" style={{ background: 'var(--bg-app)' }}>
+          <div className="flex items-center gap-3">
+            {/* Mobile menu toggle */}
+            <button
+              onClick={() => setSidebarOpen(true)}
+              className="md:hidden p-2 rounded-md hover:bg-white/5 transition-colors"
+            >
+              {sidebarOpen ? <X className="w-5 h-5 text-white" /> : <Menu className="w-5 h-5 text-white" />}
+            </button>
+            <div>
+              <h4 className="text-sm font-bold text-white m-0">
+                {financialData.companyName && financialData.companyName !== financialData.symbol
+                  ? `${financialData.companyName} — گزارش ${financialData.year}`
+                  : `گزارش جامع تحلیل مالی ${financialData.year}`
+                }
+              </h4>
+              <span className="text-xs text-[var(--text-sub)]">
+                داده‌های استخراج‌شده | نماد: {financialData.symbol}
+              </span>
+            </div>
+          </div>
+          <div className="flex items-center gap-3">
+            <div className="hidden sm:block text-left">
+              <div className="text-xs text-[var(--text-sub)]">نرخ تسعیر</div>
+              <div className="text-sm font-bold font-mono" style={{ color: 'var(--c-yellow)' }}>
+                {financialData.exchangeRate.toLocaleString('fa-IR')} IRR
               </div>
             </div>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={handleChangeSymbol}
+              className="gap-1.5 text-xs border-[var(--border-fin)] text-[var(--text-sub)] hover:text-white hover:border-[var(--c-blue)]"
+            >
+              <ArrowRightLeft className="w-3.5 h-3.5" />
+              تغییر نماد
+            </Button>
           </div>
         </div>
-      </section>
-    </>
-  )
-}
 
-function LoginPage({ navigate }: { navigate: (p: Page) => void }) {
-  return (
-    <section className="min-h-[calc(100vh-200px)] flex items-center justify-center py-12 px-4">
-      <div className="w-full max-w-md">
-        <div className="bg-white p-8 rounded-2xl shadow-sm border border-gray-100">
-          <div className="text-center mb-8">
-            <span className="text-4xl mb-3 block">🔐</span>
-            <h1 className="text-2xl font-bold text-gray-900">ورود به حساب</h1>
-            <p className="text-gray-500 mt-2">خوش آمدید! لطفاً وارد شوید.</p>
-          </div>
-          <div className="space-y-4">
-            <div>
-              <label className="block text-sm font-medium text-gray-700 mb-2">نام کاربری</label>
-              <input type="text" className="w-full px-4 py-3 border border-gray-300 rounded-xl focus:ring-2 focus:ring-emerald-500 focus:border-transparent outline-none transition-all" placeholder="نام کاربری" />
-            </div>
-            <div>
-              <label className="block text-sm font-medium text-gray-700 mb-2">رمز عبور</label>
-              <input type="password" className="w-full px-4 py-3 border border-gray-300 rounded-xl focus:ring-2 focus:ring-emerald-500 focus:border-transparent outline-none transition-all" placeholder="رمز عبور" />
-            </div>
-            <button onClick={() => navigate('profile')}
-              className="w-full bg-emerald-600 text-white font-semibold py-3 rounded-xl hover:bg-emerald-700 transition-colors focus:ring-4 focus:ring-emerald-300 cursor-pointer">
-              ورود
-            </button>
-          </div>
-          <p className="text-center text-gray-500 text-sm mt-6">
-            حساب ندارید؟
-            <button onClick={() => navigate('register')} className="text-emerald-600 font-medium hover:underline cursor-pointer mr-1">ثبت‌نام کنید</button>
-          </p>
+        {/* Codal Info Bar */}
+        <div className="px-4 md:px-6">
+          <CodalInfoBar meta={financialData.codalMeta} />
         </div>
-      </div>
-    </section>
-  )
-}
 
-function RegisterPage({ navigate }: { navigate: (p: Page) => void }) {
-  return (
-    <section className="min-h-[calc(100vh-200px)] flex items-center justify-center py-12 px-4">
-      <div className="w-full max-w-md">
-        <div className="bg-white p-8 rounded-2xl shadow-sm border border-gray-100">
-          <div className="text-center mb-8">
-            <span className="text-4xl mb-3 block">📝</span>
-            <h1 className="text-2xl font-bold text-gray-900">ایجاد حساب کاربری</h1>
-            <p className="text-gray-500 mt-2">اطلاعات خود را وارد کنید.</p>
-          </div>
-          <div className="space-y-4">
-            <div>
-              <label className="block text-sm font-medium text-gray-700 mb-2">نام کاربری</label>
-              <input type="text" className="w-full px-4 py-3 border border-gray-300 rounded-xl focus:ring-2 focus:ring-emerald-500 focus:border-transparent outline-none transition-all" placeholder="نام کاربری" />
-            </div>
-            <div>
-              <label className="block text-sm font-medium text-gray-700 mb-2">ایمیل</label>
-              <input type="email" dir="ltr" className="w-full px-4 py-3 border border-gray-300 rounded-xl focus:ring-2 focus:ring-emerald-500 focus:border-transparent outline-none transition-all text-left" placeholder="example@email.com" />
-            </div>
-            <div>
-              <label className="block text-sm font-medium text-gray-700 mb-2">رمز عبور</label>
-              <input type="password" className="w-full px-4 py-3 border border-gray-300 rounded-xl focus:ring-2 focus:ring-emerald-500 focus:border-transparent outline-none transition-all" placeholder="رمز عبور" />
-            </div>
-            <div>
-              <label className="block text-sm font-medium text-gray-700 mb-2">تکرار رمز عبور</label>
-              <input type="password" className="w-full px-4 py-3 border border-gray-300 rounded-xl focus:ring-2 focus:ring-emerald-500 focus:border-transparent outline-none transition-all" placeholder="تکرار رمز عبور" />
-            </div>
-            <button onClick={() => navigate('profile')}
-              className="w-full bg-emerald-600 text-white font-semibold py-3 rounded-xl hover:bg-emerald-700 transition-colors focus:ring-4 focus:ring-emerald-300 cursor-pointer">
-              ثبت‌نام
-            </button>
-          </div>
-          <p className="text-center text-gray-500 text-sm mt-6">
-            قبلاً ثبت‌نام کرده‌اید؟
-            <button onClick={() => navigate('login')} className="text-emerald-600 font-medium hover:underline cursor-pointer mr-1">وارد شوید</button>
-          </p>
+        {/* Dashboard Content */}
+        <div className="px-4 pb-4 md:px-6 md:pb-6">
+          <AnimatePresence mode="wait">
+            <motion.div
+              key={activeTab}
+              initial={{ opacity: 0, y: 10 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -10 }}
+              transition={{ duration: 0.2 }}
+            >
+              {renderDashboard()}
+            </motion.div>
+          </AnimatePresence>
         </div>
-      </div>
-    </section>
-  )
-}
-
-function ProfilePage() {
-  return (
-    <section className="min-h-[calc(100vh-200px)] py-12 px-4">
-      <div className="max-w-2xl mx-auto">
-        <div className="bg-white p-8 rounded-2xl shadow-sm border border-gray-100">
-          <div className="text-center mb-8">
-            <div className="w-20 h-20 bg-emerald-100 text-emerald-600 rounded-full flex items-center justify-center text-3xl font-bold mx-auto mb-4">ا</div>
-            <h1 className="text-2xl font-bold text-gray-900">پروفایل کاربری</h1>
-            <p className="text-gray-500 mt-1">@username</p>
-          </div>
-          <div className="space-y-4">
-            {[
-              { label: 'نام', placeholder: 'نام', dir: 'rtl' },
-              { label: 'نام خانوادگی', placeholder: 'نام خانوادگی', dir: 'rtl' },
-              { label: 'ایمیل', placeholder: 'example@email.com', dir: 'ltr' },
-              { label: 'شماره تلفن', placeholder: '09123456789', dir: 'ltr' },
-            ].map((f, i) => (
-              <div key={i}>
-                <label className="block text-sm font-medium text-gray-700 mb-2">{f.label}</label>
-                <input type="text" dir={f.dir as 'rtl' | 'ltr'} className={`w-full px-4 py-3 border border-gray-300 rounded-xl focus:ring-2 focus:ring-emerald-500 focus:border-transparent outline-none transition-all ${f.dir === 'ltr' ? 'text-left' : ''}`} placeholder={f.placeholder} />
-              </div>
-            ))}
-            <div>
-              <label className="block text-sm font-medium text-gray-700 mb-2">بیوگرافی</label>
-              <textarea rows={4} className="w-full px-4 py-3 border border-gray-300 rounded-xl focus:ring-2 focus:ring-emerald-500 focus:border-transparent outline-none transition-all resize-none" placeholder="درباره خودتان بنویسید..." />
-            </div>
-            <div>
-              <label className="block text-sm font-medium text-gray-700 mb-2">وب‌سایت</label>
-              <input type="url" dir="ltr" className="w-full px-4 py-3 border border-gray-300 rounded-xl focus:ring-2 focus:ring-emerald-500 focus:border-transparent outline-none transition-all text-left" placeholder="https://yoursite.com" />
-            </div>
-            <button className="w-full bg-emerald-600 text-white font-semibold py-3 rounded-xl hover:bg-emerald-700 transition-colors focus:ring-4 focus:ring-emerald-300 cursor-pointer">
-              ذخیره تغییرات
-            </button>
-          </div>
-        </div>
-      </div>
-    </section>
-  )
+      </main>
+    </div>
+  );
 }
