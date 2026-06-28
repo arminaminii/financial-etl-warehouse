@@ -320,7 +320,10 @@ export default function Home() {
 
           {/* ── Link to Crawler Page ── */}
           <button
-            onClick={() => router.push('/crawler')}
+            onClick={() => {
+              const q = searchQuery.trim();
+              router.push(q ? `/crawler?symbol=${encodeURIComponent(q)}` : '/crawler');
+            }}
             className="mt-4 w-full p-4 rounded-xl flex items-center justify-between gap-3 transition-all hover:scale-[1.01] group"
             style={{ background: 'var(--bg-card)', border: '1px solid var(--border-fin)' }}
           >
@@ -329,8 +332,8 @@ export default function Home() {
                 <FileText className="w-4.5 h-4.5" style={{ color: 'var(--c-green)' }} />
               </div>
               <div className="text-right">
-                <div className="text-sm font-bold text-white">استخراج گزارشات کدال</div>
-                <div className="text-[11px] text-[var(--text-sub)]">لیست تمام گزارش‌ها با لینک مستقیم</div>
+                <div className="text-sm font-bold text-white">Codal Crawler</div>
+                <div className="text-[11px] text-[var(--text-sub)]">کرال تمام گزارش‌های کدال با لینک مستقیم</div>
               </div>
             </div>
             <svg className="w-4 h-4 text-[var(--text-sub)] group-hover:translate-x-[-4px] transition-transform" style={{ transform: 'scaleX(-1)' }} fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>

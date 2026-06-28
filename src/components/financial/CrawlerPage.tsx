@@ -6,13 +6,11 @@ import { motion, AnimatePresence } from 'framer-motion';
 import {
   FileText,
   ExternalLink,
-  Download,
   Filter,
   ChevronDown,
   ChevronUp,
   XCircle,
   RefreshCw,
-  Building2,
   Calendar,
   Shield,
   Layers,
@@ -20,32 +18,37 @@ import {
   ArrowRight,
   BarChart3,
   Loader2,
+  Terminal,
+  Radio,
+  Globe,
+  Database,
+  CheckCircle2,
+  AlertTriangle,
+  Zap,
+  Copy,
+  Clock,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 
-interface CodalReport {
+// ── Types ──
+interface CrawledReport {
   title: string;
-  letterCode: string;
-  date: string;
   url: string;
-  excelUrl: string;
-  tracingNo: string;
-  symbol: string;
-  companyName: string;
+  date: string;
+  source: string;
+  snippet: string;
+  reportType: string;
+  periodType: string;
   isAudited: boolean;
   isConsolidated: boolean;
-  periodType: string;
-  reportType: string;
 }
 
-interface TsetmcInfo {
-  name: string;
-  symbol: string;
-  listedCapital: number;
-  financialYear: string;
-  isic: string;
-  auditorName: string;
+interface CrawlLog {
+  step: string;
+  message: string;
+  status: 'info' | 'success' | 'warn' | 'error';
+  timestamp: number;
 }
 
 interface CrawlerPageProps {
@@ -55,13 +58,17 @@ interface CrawlerPageProps {
 type SortField = 'date' | 'title' | 'reportType';
 type SortDir = 'asc' | 'desc';
 
+// ── Color maps ──
 const REPORT_TYPE_COLORS: Record<string, string> = {
   'صورت\u200cهای مالی': 'rgba(56,189,248,0.15)',
   'سود و زیان': 'rgba(52,211,153,0.15)',
   'ترازنامه': 'rgba(251,191,36,0.15)',
   'جریان وجوه نقد': 'rgba(168,85,247,0.15)',
   'تغییرات حقوق صاحبان': 'rgba(248,113,113,0.15)',
-  'سایر': 'rgba(148,163,184,0.1)',
+  'گزارش تفسیری': 'rgba(56,189,248,0.1)',
+  'یادداشت و پیوست': 'rgba(148,163,184,0.1)',
+  'اطلاعات پایه': 'rgba(251,191,36,0.1)',
+  'سایر': 'rgba(148,163,184,0.08)',
 };
 
 const REPORT_TYPE_TEXT_COLORS: Record<string, string> = {
@@ -70,26 +77,41 @@ const REPORT_TYPE_TEXT_COLORS: Record<string, string> = {
   'ترازنامه': 'var(--c-yellow)',
   'جریان وجوه نقد': '#a855f7',
   'تغییرات حقوق صاحبان': 'var(--c-red)',
+  'گزارش تفسیری': 'var(--c-blue)',
+  'یادداشت و پیوست': 'var(--text-sub)',
+  'اطلاعات پایه': 'var(--c-yellow)',
   'سایر': 'var(--text-sub)',
 };
 
+const LOG_STATUS_STYLES: Record<string, { color: string; icon: React.ElementType }> = {
+  info: { color: 'var(--c-blue)', icon: Radio },
+  success: { color: 'var(--c-green)', icon: CheckCircle2 },
+  warn: { color: 'var(--c-yellow)', icon: AlertTriangle },
+  error: { color: 'var(--c-red)', icon: XCircle },
+};
+
+// ── Main Component ──
 export default function CrawlerPage({ initialSymbol }: CrawlerPageProps) {
   const router = useRouter();
   const hasAutoSearched = useRef(false);
+  const logContainerRef = useRef<HTMLDivElement>(null);
+  const autoScrollRef = useRef(true);
 
-  // --- Search state ---
+  // Search state
   const [searchQuery, setSearchQuery] = useState(initialSymbol || '');
-  const [searchLoading, setSearchLoading] = useState(false);
+  const [crawling, setCrawling] = useState(false);
   const [activeSymbol, setActiveSymbol] = useState('');
-  const [activeCompanyName, setActiveCompanyName] = useState('');
+  const [companyName, setCompanyName] = useState('');
 
-  // --- Data state ---
-  const [reports, setReports] = useState<CodalReport[]>([]);
-  const [tsetmcInfo, setTsetmcInfo] = useState<TsetmcInfo | null>(null);
-  const [loading, setLoading] = useState(false);
+  // Data
+  const [reports, setReports] = useState<CrawledReport[]>([]);
+  const [logs, setLogs] = useState<CrawlLog[]>([]);
   const [error, setError] = useState<string | null>(null);
+  const [duration, setDuration] = useState(0);
+  const [totalRaw, setTotalRaw] = useState(0);
+  const [totalFinal, setTotalFinal] = useState(0);
 
-  // --- Filter/sort state ---
+  // Filters
   const [searchFilter, setSearchFilter] = useState('');
   const [auditedFilter, setAuditedFilter] = useState<'all' | 'audited' | 'not-audited'>('all');
   const [periodFilter, setPeriodFilter] = useState<'all' | 'سالانه' | 'میانی' | 'سایر'>('all');
@@ -98,82 +120,105 @@ export default function CrawlerPage({ initialSymbol }: CrawlerPageProps) {
   const [sortDir, setSortDir] = useState<SortDir>('desc');
   const [expandedIdx, setExpandedIdx] = useState<number | null>(null);
   const [showFilters, setShowFilters] = useState(false);
+  const [showTerminal, setShowTerminal] = useState(true);
 
-  // Auto-search when initialSymbol is provided
+  // Auto-scroll logs
   useEffect(() => {
-    if (initialSymbol && !hasAutoSearched.current) {
-      hasAutoSearched.current = true;
-      setSearchLoading(true);
-      setError(null);
-      (async () => {
-        try {
-          const res = await fetch(`/api/codal/reports?symbol=${encodeURIComponent(initialSymbol)}`);
-          if (!res.ok) throw new Error('خطا در دریافت اطلاعات');
-          const json = await res.json();
-          if (json.error) throw new Error(json.message);
-          setReports(json.reports || []);
-          setTsetmcInfo(json.tsetmcInfo || null);
-          setActiveSymbol(json.symbol || initialSymbol);
-          setActiveCompanyName(json.companyName || initialSymbol);
-        } catch (err) {
-          setError(err instanceof Error ? err.message : 'خطای نامشخص');
-          setReports([]);
-          setTsetmcInfo(null);
-          setActiveSymbol(initialSymbol);
-          setActiveCompanyName(initialSymbol);
-        } finally {
-          setSearchLoading(false);
-        }
-      })();
+    if (autoScrollRef.current && logContainerRef.current) {
+      logContainerRef.current.scrollTop = logContainerRef.current.scrollHeight;
     }
-  }, [initialSymbol]);
+  }, [logs]);
 
-  const doSearch = useCallback(async (query?: string) => {
+  // ── Crawl function ──
+  const doCrawl = useCallback(async (query?: string) => {
     const q = (query || searchQuery).trim();
     if (!q) return;
 
-    setSearchLoading(true);
+    setCrawling(true);
     setError(null);
+    setReports([]);
+    setLogs([]);
+    setTotalRaw(0);
+    setTotalFinal(0);
+    setDuration(0);
+    setActiveSymbol(q);
+    setCompanyName(q);
+    setShowTerminal(true);
 
     try {
-      const res = await fetch(`/api/codal/reports?symbol=${encodeURIComponent(q)}`);
+      const res = await fetch(`/api/crawl/reports?symbol=${encodeURIComponent(q)}&max=60`);
+
       if (!res.ok) throw new Error('خطا در دریافت اطلاعات');
+
       const json = await res.json();
-      if (json.error) throw new Error(json.message);
+
+      if (json.error) {
+        setError(json.message);
+        setLogs(json.logs || []);
+        return;
+      }
 
       setReports(json.reports || []);
-      setTsetmcInfo(json.tsetmcInfo || null);
+      setLogs(json.logs || []);
+      setCompanyName(json.companyName || q);
+      setTotalRaw(json.totalRaw || 0);
+      setTotalFinal(json.totalFinal || 0);
+      setDuration(json.duration || 0);
       setActiveSymbol(json.symbol || q);
-      setActiveCompanyName(json.companyName || q);
+
+      // Handle rate-limited empty results
+      if (json.rateLimited && (!json.reports || json.reports.length === 0)) {
+        setError('سرویس موقتاً rate-limit شده. لطفاً ۱-۲ دقیقه صبر کنید و دوباره تلاش کنید.');
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'خطای نامشخص');
-      setReports([]);
-      setTsetmcInfo(null);
-      setActiveSymbol(q);
-      setActiveCompanyName(q);
+      setLogs(prev => [...prev, {
+        step: 'error',
+        message: err instanceof Error ? err.message : 'Unknown error',
+        status: 'error',
+        timestamp: prev.length > 0 ? prev[prev.length - 1].timestamp + 1000 : 0,
+      }]);
     } finally {
-      setSearchLoading(false);
+      setCrawling(false);
     }
   }, [searchQuery]);
 
-  const refreshReports = useCallback(async () => {
-    if (!activeSymbol) return;
-    setLoading(true);
-    setError(null);
-    try {
-      const res = await fetch(`/api/codal/reports?symbol=${encodeURIComponent(activeSymbol)}`);
-      if (!res.ok) throw new Error('خطا در دریافت اطلاعات');
-      const json = await res.json();
-      if (json.error) throw new Error(json.message);
-      setReports(json.reports || []);
-      setTsetmcInfo(json.tsetmcInfo || null);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'خطای نامشخص');
-    } finally {
-      setLoading(false);
+  // Auto-crawl on mount
+  useEffect(() => {
+    if (initialSymbol && !hasAutoSearched.current) {
+      hasAutoSearched.current = true;
+      doCrawl(initialSymbol);
     }
+  }, [initialSymbol]);
+
+  const refresh = useCallback(() => {
+    if (activeSymbol) doCrawl(activeSymbol);
+  }, [activeSymbol, doCrawl]);
+
+  const nocacheRefresh = useCallback(() => {
+    if (!activeSymbol) return;
+    setCrawling(true);
+    setError(null);
+    fetch(`/api/crawl/reports?symbol=${encodeURIComponent(activeSymbol)}&max=60&nocache=true`)
+      .then(r => r.json())
+      .then(json => {
+        setReports(json.reports || []);
+        setLogs(json.logs || []);
+        setCompanyName(json.companyName || activeSymbol);
+        setTotalRaw(json.totalRaw || 0);
+        setTotalFinal(json.totalFinal || 0);
+        setDuration(json.duration || 0);
+        if (json.rateLimited && (!json.reports || json.reports.length === 0)) {
+          setError('سرویس موقتاً rate-limit شده. لطفاً ۱-۲ دقیقه صبر کنید و دوباره تلاش کنید.');
+        } else {
+          setError(null);
+        }
+      })
+      .catch(err => setError(err.message))
+      .finally(() => setCrawling(false));
   }, [activeSymbol]);
 
+  // ── Filter / sort ──
   const reportTypes = useMemo(() => {
     const types = new Set(reports.map(r => r.reportType));
     return Array.from(types).sort();
@@ -184,9 +229,7 @@ export default function CrawlerPage({ initialSymbol }: CrawlerPageProps) {
     if (searchFilter.trim()) {
       const q = searchFilter.trim().toLowerCase();
       result = result.filter(r =>
-        r.title.toLowerCase().includes(q) ||
-        r.companyName.toLowerCase().includes(q) ||
-        r.letterCode.toLowerCase().includes(q)
+        r.title.toLowerCase().includes(q) || r.snippet.toLowerCase().includes(q)
       );
     }
     if (auditedFilter === 'audited') result = result.filter(r => r.isAudited);
@@ -209,29 +252,15 @@ export default function CrawlerPage({ initialSymbol }: CrawlerPageProps) {
     else { setSortField(field); setSortDir('desc'); }
   };
 
-  const SortIcon = ({ field }: { field: SortField }) => {
-    if (sortField !== field) return <span className="w-3 inline-block" />;
-    return sortDir === 'asc'
-      ? <ChevronUp className="w-3 h-3 inline-block" />
-      : <ChevronDown className="w-3 h-3 inline-block" />;
-  };
-
-  const formatDate = (dateStr: string) => {
-    if (!dateStr) return '—';
-    try {
-      const d = new Date(dateStr);
-      if (isNaN(d.getTime())) return dateStr;
-      return new Intl.DateTimeFormat('fa-IR', { year: 'numeric', month: 'long', day: 'numeric' }).format(d);
-    } catch { return dateStr; }
-  };
-
   const hasFilters = auditedFilter !== 'all' || periodFilter !== 'all' || typeFilter !== 'all';
+  const crawlingPhase = logs.filter(l => l.status === 'success').length;
 
+  // ── Render ──
   return (
     <div className="min-h-screen flex flex-col" style={{ background: 'var(--bg-app)' }}>
-      {/* ===== PAGE HEADER ===== */}
+      {/* ═══ HEADER ═══ */}
       <header
-        className="sticky top-0 z-30 px-4 md:px-8 py-4 border-b"
+        className="sticky top-0 z-30 px-4 md:px-8 py-3 border-b"
         style={{ background: 'var(--bg-app)', borderColor: 'var(--border-fin)' }}
       >
         <div className="max-w-7xl mx-auto flex items-center justify-between gap-4">
@@ -247,13 +276,38 @@ export default function CrawlerPage({ initialSymbol }: CrawlerPageProps) {
             </Button>
             <div className="w-px h-6 bg-[var(--border-fin)]" />
             <div className="flex items-center gap-2">
-              <FileText className="w-5 h-5" style={{ color: 'var(--c-blue)' }} />
-              <h1 className="text-base font-black text-white m-0">استخراج گزارشات کدال</h1>
+              <div className="w-8 h-8 rounded-lg flex items-center justify-center" style={{ background: 'rgba(52,211,153,0.15)' }}>
+                <Globe className="w-4 h-4" style={{ color: 'var(--c-green)' }} />
+              </div>
+              <div>
+                <h1 className="text-sm font-black text-white m-0 leading-tight">Codal Crawler</h1>
+                <p className="text-[10px] text-[var(--text-sub)] m-0">Web Scraper Engine</p>
+              </div>
             </div>
           </div>
 
-          {activeSymbol && (
-            <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2">
+            {activeSymbol && !crawling && (
+              <Button
+                size="sm"
+                onClick={refresh}
+                variant="outline"
+                className="gap-1.5 text-xs border-[var(--border-fin)] text-[var(--text-sub)] hover:text-white"
+              >
+                <RefreshCw className="w-3.5 h-3.5" />
+                <span className="hidden sm:inline">Re-crawl</span>
+              </Button>
+            )}
+            <Button
+              size="sm"
+              onClick={() => setShowTerminal(t => !t)}
+              variant="outline"
+              className="gap-1.5 text-xs border-[var(--border-fin)] text-[var(--text-sub)] hover:text-white"
+            >
+              <Terminal className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">Terminal</span>
+            </Button>
+            {activeSymbol && (
               <Button
                 size="sm"
                 onClick={() => router.push('/')}
@@ -262,15 +316,15 @@ export default function CrawlerPage({ initialSymbol }: CrawlerPageProps) {
                 variant="outline"
               >
                 <BarChart3 className="w-3.5 h-3.5" />
-                داشبورد تحلیلی
+                <span className="hidden sm:inline">Dashboard</span>
               </Button>
-            </div>
-          )}
+            )}
+          </div>
         </div>
       </header>
 
-      {/* ===== SEARCH BAR ===== */}
-      <div className="px-4 md:px-8 py-5 border-b" style={{ borderColor: 'var(--border-fin)' }}>
+      {/* ═══ SEARCH BAR ═══ */}
+      <div className="px-4 md:px-8 py-4 border-b" style={{ borderColor: 'var(--border-fin)' }}>
         <div className="max-w-7xl mx-auto">
           <div className="flex gap-3 max-w-xl">
             <div className="relative flex-1">
@@ -279,101 +333,191 @@ export default function CrawlerPage({ initialSymbol }: CrawlerPageProps) {
                 placeholder="نام شرکت یا نماد بورسی..."
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                onKeyDown={(e) => { if (e.key === 'Enter') doSearch(); }}
-                className="h-11 pr-10 text-sm bg-[rgba(0,0,0,0.3)] border-[var(--border-fin)] text-white placeholder:text-[var(--text-sub)] focus:border-[var(--c-blue)]"
+                onKeyDown={(e) => { if (e.key === 'Enter') doCrawl(); }}
+                className="h-11 pr-10 text-sm bg-[rgba(0,0,0,0.3)] border-[var(--border-fin)] text-white placeholder:text-[var(--text-sub)] focus:border-[var(--c-green)]"
                 dir="rtl"
-                disabled={searchLoading}
+                disabled={crawling}
                 autoComplete="off"
               />
             </div>
             <Button
-              onClick={() => doSearch()}
-              disabled={searchLoading || !searchQuery.trim()}
+              onClick={() => doCrawl()}
+              disabled={crawling || !searchQuery.trim()}
               className="h-11 px-6 font-bold gap-2"
-              style={{ background: 'var(--c-blue)', color: '#0b1120' }}
+              style={{ background: 'var(--c-green)', color: '#0b1120' }}
             >
-              {searchLoading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Search className="w-4 h-4" />}
-              جستجو
+              {crawling ? <Loader2 className="w-4 h-4 animate-spin" /> : <Zap className="w-4 h-4" />}
+              <span>{crawling ? 'Crawling...' : 'Crawl'}</span>
             </Button>
           </div>
-          {error && !activeSymbol && (
-            <div className="mt-3 p-2.5 rounded-lg text-sm flex items-center gap-2" style={{ background: 'rgba(248,113,113,0.08)', border: '1px solid rgba(248,113,113,0.2)' }}>
-              <XCircle className="w-4 h-4 flex-shrink-0" style={{ color: 'var(--c-red)' }} />
-              <span style={{ color: 'var(--c-red)' }}>{error}</span>
-            </div>
-          )}
         </div>
       </div>
 
-      {/* ===== RESULTS AREA ===== */}
-      <main className="flex-1 px-4 md:px-8 py-5">
+      {/* ═══ MAIN CONTENT ═══ */}
+      <main className="flex-1 px-4 md:px-8 py-4">
         <div className="max-w-7xl mx-auto space-y-4">
 
-          {/* Active symbol header + TSETMC info */}
+          {/* ── Terminal Panel ── */}
+          <AnimatePresence>
+            {showTerminal && logs.length > 0 && (
+              <motion.div
+                initial={{ height: 0, opacity: 0 }}
+                animate={{ height: 'auto', opacity: 1 }}
+                exit={{ height: 0, opacity: 0 }}
+                transition={{ duration: 0.25 }}
+                className="overflow-hidden"
+              >
+                <div
+                  className="rounded-xl overflow-hidden"
+                  style={{ background: '#0a0e1a', border: '1px solid var(--border-fin)' }}
+                >
+                  {/* Terminal header */}
+                  <div className="flex items-center justify-between px-4 py-2 border-b" style={{ borderColor: 'rgba(255,255,255,0.06)' }}>
+                    <div className="flex items-center gap-2">
+                      <Terminal className="w-3.5 h-3.5 text-[var(--text-sub)]" />
+                      <span className="text-[11px] font-mono text-[var(--text-sub)]">crawl-engine</span>
+                      {crawling && (
+                        <span className="flex items-center gap-1 text-[10px] font-mono" style={{ color: 'var(--c-green)' }}>
+                          <span className="w-1.5 h-1.5 rounded-full bg-[var(--c-green)] animate-pulse" />
+                          RUNNING
+                        </span>
+                      )}
+                      {!crawling && reports.length > 0 && (
+                        <span className="text-[10px] font-mono" style={{ color: 'var(--c-green)' }}>
+                          DONE ✓
+                        </span>
+                      )}
+                    </div>
+                    <div className="flex items-center gap-3 text-[10px] font-mono text-[var(--text-sub)]">
+                      {totalRaw > 0 && <span>raw: {totalRaw}</span>}
+                      {totalFinal > 0 && <span>parsed: {totalFinal}</span>}
+                      {duration > 0 && <span>{(duration / 1000).toFixed(1)}s</span>}
+                    </div>
+                  </div>
+
+                  {/* Terminal body */}
+                  <div
+                    ref={logContainerRef}
+                    className="px-4 py-3 space-y-1 max-h-48 overflow-y-auto font-mono text-[11px] leading-relaxed"
+                    style={{ scrollbarWidth: 'thin', scrollbarColor: 'rgba(255,255,255,0.1) transparent' }}
+                  >
+                    {logs.map((log, i) => {
+                      const style = LOG_STATUS_STYLES[log.status] || LOG_STATUS_STYLES.info;
+                      const LogIcon = style.icon;
+                      return (
+                        <motion.div
+                          key={i}
+                          initial={{ opacity: 0, x: -8 }}
+                          animate={{ opacity: 1, x: 0 }}
+                          transition={{ duration: 0.15 }}
+                          className="flex items-start gap-2"
+                        >
+                          <span style={{ color: style.color }} className="mt-px flex-shrink-0">
+                            <LogIcon className="w-3 h-3" />
+                          </span>
+                          <span className="text-[var(--text-sub)] flex-shrink-0 min-w-[28px]">
+                            {String(log.timestamp / 1000).padStart(4, '0')}s
+                          </span>
+                          <span style={{ color: log.status === 'error' ? 'var(--c-red)' : 'rgba(255,255,255,0.75)' }}>
+                            {log.message}
+                          </span>
+                        </motion.div>
+                      );
+                    })}
+                    {crawling && (
+                      <motion.span
+                        animate={{ opacity: [0.3, 1, 0.3] }}
+                        transition={{ repeat: Infinity, duration: 1.2 }}
+                        className="text-[var(--c-green)]"
+                      >
+                        ▊
+                      </motion.span>
+                    )}
+                  </div>
+                </div>
+              </motion.div>
+            )}
+          </AnimatePresence>
+
+          {/* ── Error ── */}
+          {error && (
+            <motion.div
+              initial={{ opacity: 0, y: 10 }}
+              animate={{ opacity: 1, y: 0 }}
+              className="p-4 rounded-xl flex flex-col sm:flex-row items-start sm:items-center gap-3"
+              style={{ background: 'rgba(248,113,113,0.08)', border: '1px solid rgba(248,113,113,0.2)' }}
+            >
+              <XCircle className="w-5 h-5 flex-shrink-0 mt-0.5" style={{ color: 'var(--c-red)' }} />
+              <span className="text-sm flex-1" style={{ color: 'var(--c-red)' }}>{error}</span>
+              <div className="flex items-center gap-2 flex-shrink-0">
+                <Button variant="ghost" size="sm" onClick={nocacheRefresh} disabled={crawling} className="text-xs gap-1">
+                  <RefreshCw className={`w-3 h-3 ${crawling ? 'animate-spin' : ''}`} />
+                  تلاش مجدد (بدون کش)
+                </Button>
+              </div>
+            </motion.div>
+          )}
+
+          {/* ── Active symbol header ── */}
           {activeSymbol && (
             <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }}>
-              <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 mb-3">
+              <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
                 <div className="flex items-center gap-3">
-                  <div className="w-10 h-10 rounded-lg flex items-center justify-center" style={{ background: 'rgba(56,189,248,0.15)' }}>
-                    <Building2 className="w-5 h-5" style={{ color: 'var(--c-blue)' }} />
+                  <div className="w-10 h-10 rounded-lg flex items-center justify-center" style={{ background: 'rgba(52,211,153,0.15)' }}>
+                    <Database className="w-5 h-5" style={{ color: 'var(--c-green)' }} />
                   </div>
                   <div>
                     <div className="flex items-center gap-2">
                       <span className="text-lg font-black text-white">{activeSymbol}</span>
-                      {activeCompanyName !== activeSymbol && (
-                        <span className="text-sm text-[var(--text-sub)]">— {activeCompanyName}</span>
+                      {companyName !== activeSymbol && companyName && (
+                        <span className="text-sm text-[var(--text-sub)]">— {companyName}</span>
                       )}
                     </div>
-                    <span className="text-xs text-[var(--text-sub)]">
-                      {loading ? 'در حال بارگذاری...' : `${filtered.length} گزارش از ${reports.length} مورد`}
-                    </span>
+                    <div className="flex items-center gap-3 mt-0.5">
+                      <span className="text-[11px] text-[var(--text-sub)] flex items-center gap-1">
+                        <FileText className="w-3 h-3" />
+                        {crawling ? 'در حال کرال...' : `${filtered.length} گزارش از ${reports.length} مورد`}
+                      </span>
+                      {!crawling && reports.length > 0 && (
+                        <>
+                          <span className="text-[11px] text-[var(--text-sub)]">|</span>
+                          <span className="text-[11px] flex items-center gap-1" style={{ color: 'var(--c-green)' }}>
+                            <Shield className="w-3 h-3" />
+                            حسابرسی‌شده: {reports.filter(r => r.isAudited).length}
+                          </span>
+                          <span className="text-[11px] flex items-center gap-1" style={{ color: 'var(--c-yellow)' }}>
+                            <Clock className="w-3 h-3" />
+                            سالانه: {reports.filter(r => r.periodType === 'سالانه').length}
+                          </span>
+                        </>
+                      )}
+                    </div>
                   </div>
                 </div>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={refreshReports}
-                  disabled={loading}
-                  className="gap-1.5 text-xs border-[var(--border-fin)] text-[var(--text-sub)] hover:text-white"
-                >
-                  <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
-                  بروزرسانی
-                </Button>
               </div>
-
-              {/* TSETMC Card */}
-              {tsetmcInfo && (
-                <div className="p-4 rounded-xl mb-4" style={{ background: 'var(--bg-card)', border: '1px solid var(--border-fin)' }}>
-                  <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
-                    <InfoItem label="نام شرکت" value={tsetmcInfo.name} />
-                    <InfoItem label="نماد" value={tsetmcInfo.symbol} />
-                    <InfoItem label="سرمایه ثبت‌شده" value={tsetmcInfo.listedCapital ? tsetmcInfo.listedCapital.toLocaleString('fa-IR') : '—'} />
-                    <InfoItem label="سال مالی" value={tsetmcInfo.financialYear || '—'} />
-                    <InfoItem label="صورت‌های مالی" value={tsetmcInfo.isic || '—'} />
-                  </div>
-                </div>
-              )}
             </motion.div>
           )}
 
-          {/* Error after search */}
-          {error && activeSymbol && (
-            <div className="p-4 rounded-xl flex items-center gap-3" style={{ background: 'rgba(248,113,113,0.08)', border: '1px solid rgba(248,113,113,0.2)' }}>
-              <XCircle className="w-5 h-5 flex-shrink-0" style={{ color: 'var(--c-red)' }} />
-              <span className="text-sm" style={{ color: 'var(--c-red)' }}>{error}</span>
-              <Button variant="ghost" size="sm" onClick={refreshReports} className="mr-auto text-xs">تلاش مجدد</Button>
+          {/* ── Empty state (no search yet) ── */}
+          {!activeSymbol && !error && !crawling && (
+            <div className="py-20 text-center">
+              <div className="w-16 h-16 rounded-2xl mx-auto mb-4 flex items-center justify-center" style={{ background: 'rgba(52,211,153,0.1)', border: '1px solid rgba(52,211,153,0.15)' }}>
+                <Globe className="w-8 h-8" style={{ color: 'var(--c-green)', opacity: 0.6 }} />
+              </div>
+              <p className="text-sm text-white font-bold mb-1">Web Crawler Ready</p>
+              <p className="text-xs text-[var(--text-sub)]">نماد بورسی را وارد کنید تا تمام گزارش‌های کدال کرال شوند</p>
             </div>
           )}
 
-          {/* Loading Skeleton */}
-          {loading && (
+          {/* ── Loading skeleton ── */}
+          {crawling && reports.length === 0 && (
             <div className="space-y-2">
-              {Array.from({ length: 8 }).map((_, i) => (
+              {Array.from({ length: 6 }).map((_, i) => (
                 <div key={i} className="p-4 rounded-lg" style={{ background: 'var(--bg-card)', border: '1px solid var(--border-fin)' }}>
                   <div className="flex items-center gap-4">
-                    <div className="h-4 w-24 rounded bg-white/5 animate-pulse" />
-                    <div className="h-4 w-56 rounded bg-white/5 animate-pulse flex-1" />
                     <div className="h-4 w-20 rounded bg-white/5 animate-pulse" />
+                    <div className="h-4 flex-1 rounded bg-white/5 animate-pulse" />
+                    <div className="h-4 w-24 rounded bg-white/5 animate-pulse" />
                     <div className="h-4 w-16 rounded bg-white/5 animate-pulse" />
                   </div>
                 </div>
@@ -381,31 +525,23 @@ export default function CrawlerPage({ initialSymbol }: CrawlerPageProps) {
             </div>
           )}
 
-          {/* Empty state — no search yet */}
-          {!activeSymbol && !error && (
-            <div className="py-16 text-center">
-              <FileText className="w-14 h-14 mx-auto mb-4 text-[var(--text-sub)] opacity-40" />
-              <p className="text-sm text-[var(--text-sub)] mb-1">نماد بورسی را جستجو کنید</p>
-              <p className="text-xs text-[var(--text-sub)] opacity-60">لیست تمام گزارش‌های کدال با لینک مستقیم نمایش داده می‌شود</p>
-            </div>
-          )}
-
-          {/* No results */}
-          {!loading && activeSymbol && !error && reports.length === 0 && (
+          {/* ── No results ── */}
+          {!crawling && activeSymbol && !error && reports.length === 0 && (
             <div className="p-8 text-center rounded-xl" style={{ background: 'var(--bg-card)', border: '1px solid var(--border-fin)' }}>
               <FileText className="w-10 h-10 mx-auto mb-3 text-[var(--text-sub)]" />
               <p className="text-sm text-[var(--text-sub)]">گزارشی یافت نشد</p>
+              <p className="text-xs text-[var(--text-sub)] mt-1 opacity-60">تعداد نتایج خام: {totalRaw} — ممکن است نماد اشتباه باشد</p>
             </div>
           )}
 
-          {/* ===== FILTERS ===== */}
-          {!loading && filtered.length > 0 && (
+          {/* ═══ FILTERS ═══ */}
+          {!crawling && filtered.length > 0 && (
             <div className="p-3 rounded-xl" style={{ background: 'var(--bg-card)', border: '1px solid var(--border-fin)' }}>
               <div className="flex items-center gap-3 flex-wrap">
                 <div className="relative flex-1 min-w-[200px]">
                   <Search className="absolute right-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-[var(--text-sub)]" />
                   <Input
-                    placeholder="فیلتر عنوان گزارش..."
+                    placeholder="فیلتر عنوان..."
                     value={searchFilter}
                     onChange={(e) => setSearchFilter(e.target.value)}
                     className="h-8 pr-9 text-xs bg-[rgba(0,0,0,0.3)] border-[var(--border-fin)] text-white placeholder:text-[var(--text-sub)]"
@@ -466,52 +602,70 @@ export default function CrawlerPage({ initialSymbol }: CrawlerPageProps) {
             </div>
           )}
 
-          {/* ===== REPORTS TABLE ===== */}
-          {!loading && !error && filtered.length > 0 && (
+          {/* ═══ REPORTS TABLE ═══ */}
+          {!crawling && !error && filtered.length > 0 && (
             <div className="rounded-xl overflow-hidden" style={{ background: 'var(--bg-card)', border: '1px solid var(--border-fin)' }}>
               {/* Table Header */}
-              <div className="hidden sm:grid grid-cols-[1fr_130px_110px_90px_90px] gap-2 px-4 py-2.5 text-[10px] font-bold text-[var(--text-sub)] uppercase tracking-wider border-b" style={{ borderColor: 'var(--border-fin)' }}>
+              <div className="hidden sm:grid grid-cols-[1fr_120px_100px_80px_80px_60px] gap-2 px-4 py-2.5 text-[10px] font-bold text-[var(--text-sub)] uppercase tracking-wider border-b" style={{ borderColor: 'var(--border-fin)' }}>
                 <button onClick={() => toggleSort('title')} className="flex items-center gap-1 text-right hover:text-white transition-colors">
-                  عنوان گزارش <SortIcon field="title" />
+                  عنوان گزارش <SortIcon field="title" current={sortField} dir={sortDir} />
                 </button>
                 <button onClick={() => toggleSort('date')} className="flex items-center gap-1 hover:text-white transition-colors">
-                  تاریخ <SortIcon field="date" />
+                  تاریخ <SortIcon field="date" current={sortField} dir={sortDir} />
                 </button>
                 <div>نوع گزارش</div>
                 <div>دوره</div>
                 <div>وضعیت</div>
+                <div>لینک</div>
               </div>
 
               {/* Rows */}
               {filtered.map((report, idx) => (
                 <motion.div
-                  key={`${report.letterCode}-${idx}`}
+                  key={report.url}
                   initial={{ opacity: 0 }}
                   animate={{ opacity: 1 }}
-                  transition={{ delay: Math.min(idx * 0.02, 0.3) }}
+                  transition={{ delay: Math.min(idx * 0.03, 0.5) }}
                 >
                   <button
                     onClick={() => setExpandedIdx(expandedIdx === idx ? null : idx)}
-                    className="w-full px-4 py-3 flex flex-col sm:grid sm:grid-cols-[1fr_130px_110px_90px_90px] gap-2 items-start sm:items-center text-right hover:bg-white/[0.03] transition-colors border-b last:border-b-0"
+                    className="w-full px-4 py-3 flex flex-col sm:grid sm:grid-cols-[1fr_120px_100px_80px_80px_60px] gap-2 items-start sm:items-center text-right hover:bg-white/[0.03] transition-colors border-b last:border-b-0"
                     style={{ borderColor: 'var(--border-fin)' }}
                   >
+                    {/* Title */}
                     <div className="flex-1 min-w-0">
                       <div className="flex items-center gap-2">
                         <FileText className="w-3.5 h-3.5 flex-shrink-0 text-[var(--text-sub)]" />
                         <span className="text-sm text-white font-medium truncate">{report.title}</span>
                       </div>
-                      <div className="flex items-center gap-2 mt-1 sm:hidden">
-                        <span className="text-[10px] text-[var(--text-sub)]">{formatDate(report.date)}</span>
+                      {/* Mobile-only details */}
+                      <div className="flex items-center gap-2 mt-1 sm:hidden flex-wrap">
+                        {report.date && (
+                          <span className="text-[10px] text-[var(--text-sub)] flex items-center gap-0.5">
+                            <Calendar className="w-2.5 h-2.5" />{report.date}
+                          </span>
+                        )}
                         <TypeBadge type={report.reportType} />
                         <PeriodBadge period={report.periodType} />
+                        {report.isAudited ? (
+                          <span className="text-[10px] flex items-center gap-0.5" style={{ color: 'var(--c-green)' }}><Shield className="w-2.5 h-2.5" />حسابرسی</span>
+                        ) : null}
                       </div>
                     </div>
-                    <div className="hidden sm:flex items-center gap-1.5 text-xs text-[var(--text-sub)]">
+
+                    {/* Date */}
+                    <div className="hidden sm:flex items-center gap-1 text-xs text-[var(--text-sub)]">
                       <Calendar className="w-3 h-3" />
-                      {formatDate(report.date)}
+                      {report.date || '—'}
                     </div>
+
+                    {/* Type */}
                     <div className="hidden sm:block"><TypeBadge type={report.reportType} /></div>
+
+                    {/* Period */}
                     <div className="hidden sm:block"><PeriodBadge period={report.periodType} /></div>
+
+                    {/* Status */}
                     <div className="hidden sm:flex justify-end">
                       {report.isAudited ? (
                         <div className="flex items-center gap-1 text-[10px]" style={{ color: 'var(--c-green)' }}>
@@ -523,8 +677,23 @@ export default function CrawlerPage({ initialSymbol }: CrawlerPageProps) {
                         </div>
                       )}
                     </div>
+
+                    {/* Link */}
+                    <div className="hidden sm:flex justify-end">
+                      <a
+                        href={report.url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        onClick={e => e.stopPropagation()}
+                        className="p-1.5 rounded-md hover:bg-white/10 transition-colors"
+                        style={{ color: 'var(--c-blue)' }}
+                      >
+                        <ExternalLink className="w-3.5 h-3.5" />
+                      </a>
+                    </div>
                   </button>
 
+                  {/* Expanded details */}
                   <AnimatePresence>
                     {expandedIdx === idx && (
                       <motion.div
@@ -535,32 +704,37 @@ export default function CrawlerPage({ initialSymbol }: CrawlerPageProps) {
                         className="overflow-hidden"
                       >
                         <div className="px-4 pb-4 pt-1">
+                          {report.snippet && (
+                            <p className="text-xs text-[var(--text-sub)] mb-3 leading-relaxed">{report.snippet}</p>
+                          )}
                           <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mb-3 p-3 rounded-lg" style={{ background: 'rgba(0,0,0,0.2)' }}>
-                            <DetailItem label="کد نامه" value={report.letterCode} mono />
-                            <DetailItem label="شماره پیگیری" value={report.tracingNo} mono />
+                            <DetailItem label="منبع" value={report.source} />
                             <DetailItem label="نوع صورت‌ها" value={report.isConsolidated ? 'تلفیقی' : 'غیرتلفیقی'} />
-                            <DetailItem label="شرکت" value={report.companyName} />
+                            <DetailItem label="دسته‌بندی" value={report.reportType} />
+                            <DetailItem label="دوره" value={report.periodType} />
                           </div>
-                          <div className="flex items-center gap-2">
-                            {report.url && (
-                              <a href={report.url} target="_blank" rel="noopener noreferrer"
-                                onClick={e => e.stopPropagation()}
-                                className="flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-bold transition-colors hover:scale-[1.02]"
-                                style={{ background: 'rgba(56,189,248,0.15)', color: 'var(--c-blue)', border: '1px solid rgba(56,189,248,0.2)' }}>
-                                <ExternalLink className="w-3 h-3" />
-                                مشاهده در کدال
-                              </a>
-                            )}
-                            {report.excelUrl && (
-                              <a href={report.excelUrl.startsWith('http') ? report.excelUrl : `https://excel.codal.ir${report.excelUrl}`}
-                                target="_blank" rel="noopener noreferrer"
-                                onClick={e => e.stopPropagation()}
-                                className="flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-bold transition-colors hover:scale-[1.02]"
-                                style={{ background: 'rgba(52,211,153,0.15)', color: 'var(--c-green)', border: '1px solid rgba(52,211,153,0.2)' }}>
-                                <Download className="w-3 h-3" />
-                                دانلود اکسل
-                              </a>
-                            )}
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <a
+                              href={report.url}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-bold transition-all hover:scale-[1.02]"
+                              style={{ background: 'rgba(56,189,248,0.15)', color: 'var(--c-blue)', border: '1px solid rgba(56,189,248,0.2)' }}
+                            >
+                              <ExternalLink className="w-3 h-3" />
+                              مشاهده در کدال
+                            </a>
+                            <button
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                navigator.clipboard.writeText(report.url);
+                              }}
+                              className="flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-bold transition-all hover:scale-[1.02]"
+                              style={{ background: 'rgba(148,163,184,0.1)', color: 'var(--text-sub)', border: '1px solid rgba(148,163,184,0.15)' }}
+                            >
+                              <Copy className="w-3 h-3" />
+                              کپی لینک
+                            </button>
                           </div>
                         </div>
                       </motion.div>
@@ -571,8 +745,8 @@ export default function CrawlerPage({ initialSymbol }: CrawlerPageProps) {
             </div>
           )}
 
-          {/* Summary Footer */}
-          {!loading && filtered.length > 0 && (
+          {/* ── Summary footer ── */}
+          {!crawling && filtered.length > 0 && (
             <div className="flex items-center justify-between px-3 py-2 text-[10px] text-[var(--text-sub)]">
               <span>
                 {filtered.length} گزارش
@@ -588,34 +762,26 @@ export default function CrawlerPage({ initialSymbol }: CrawlerPageProps) {
         </div>
       </main>
 
-      {/* ===== STICKY FOOTER ===== */}
+      {/* ═══ STICKY FOOTER ═══ */}
       <footer className="sticky bottom-0 px-4 md:px-8 py-3 border-t text-center" style={{ background: 'var(--bg-app)', borderColor: 'var(--border-fin)' }}>
-        <p className="text-[10px] text-[var(--text-sub)] m-0">
-          داده‌ها مستقیماً از سامانه کدال (codal.ir) استخراج می‌شوند
+        <p className="text-[10px] text-[var(--text-sub)] m-0 flex items-center justify-center gap-1.5">
+          <Globe className="w-3 h-3" />
+          Codal Crawler — powered by Web Search Engine
         </p>
       </footer>
     </div>
   );
 }
 
-// ─── Sub-components ───
+// ═══════════════════════════════════════
+// Sub-components
+// ═══════════════════════════════════════
 
-function InfoItem({ label, value }: { label: string; value: string }) {
-  return (
-    <div>
-      <div className="text-[10px] text-[var(--text-sub)]">{label}</div>
-      <div className="text-xs text-white font-bold mt-0.5">{value}</div>
-    </div>
-  );
-}
-
-function DetailItem({ label, value, mono }: { label: string; value: string; mono?: boolean }) {
-  return (
-    <div>
-      <div className="text-[10px] text-[var(--text-sub)]">{label}</div>
-      <div className={`text-xs text-white mt-0.5 ${mono ? 'font-mono' : ''}`}>{value || '—'}</div>
-    </div>
-  );
+function SortIcon({ field, current, dir }: { field: SortField; current: SortField; dir: SortDir }) {
+  if (current !== field) return <span className="w-3 inline-block" />;
+  return dir === 'asc'
+    ? <ChevronUp className="w-3 h-3 inline-block" />
+    : <ChevronDown className="w-3 h-3 inline-block" />;
 }
 
 function TypeBadge({ type }: { type: string }) {
@@ -634,6 +800,15 @@ function PeriodBadge({ period }: { period: string }) {
       style={{ background: isAnnual ? 'rgba(251,191,36,0.12)' : 'rgba(148,163,184,0.08)', color: isAnnual ? 'var(--c-yellow)' : 'var(--text-sub)' }}>
       {period}
     </span>
+  );
+}
+
+function DetailItem({ label, value }: { label: string; value: string }) {
+  return (
+    <div>
+      <div className="text-[10px] text-[var(--text-sub)]">{label}</div>
+      <div className="text-xs text-white mt-0.5">{value || '—'}</div>
+    </div>
   );
 }
 

@@ -7,7 +7,6 @@ import CrawlerPage from '@/components/financial/CrawlerPage';
 function CrawlerPageWrapper() {
   const searchParams = useSearchParams();
   const symbol = searchParams.get('symbol') || undefined;
-
   return <CrawlerPage initialSymbol={symbol} />;
 }
 

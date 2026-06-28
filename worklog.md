@@ -147,3 +147,39 @@ Stage Summary:
 - API returns 0 reports due to ZAI SDK 429 rate limit (external, temporary) — code flow is correct
 - Files modified: CrawlerPage.tsx, page.tsx
 - Files created: src/app/crawler/page.tsx
+
+---
+Task ID: 3
+Agent: Main Agent
+Task: Rebuild Codal Crawler with professional web-scraper UI and robust API
+
+Work Log:
+- Diagnosed root cause: ZAI SDK globally rate-limited (429) — both web_search and page_reader affected
+- Direct fetch to codal.ir and cdn.tsetmc.com times out from sandbox (no direct internet access to Iranian servers)
+- Built new `/api/crawl/reports` API route:
+  - Primary: multi-query web_search with 5 different Persian/English queries
+  - Fallback: page_reader on Codal search API (XML parsing)
+  - Retry with exponential backoff (3s, 6s, 9s)
+  - Rate-limit detection: skips remaining queries when 429 detected
+  - In-memory cache (10min TTL, max 30 entries) to avoid re-fetching
+  - nocache param for forced refresh
+  - Real-time log output for terminal UI
+- Completely rewrote CrawlerPage.tsx:
+  - Professional web-scraper aesthetic with terminal panel
+  - Real-time crawl logs with timestamps, colored icons, status indicators
+  - Blinking cursor animation during crawl
+  - Report table with type badges, period badges, audited status
+  - Expandable rows with snippet, metadata, direct Codal links, copy URL
+  - Filters: text search, audited/not-audited, period type, report type
+  - Sort by date/title/type (asc/desc)
+  - Summary footer with counts
+  - Clear rate-limit error message with "retry without cache" button
+- Updated main page: crawler button passes search query to /crawler?symbol=XXX
+- Browser-verified: navigation, terminal UI, error handling, back button all working
+
+Stage Summary:
+- Files created: src/app/api/crawl/reports/route.ts
+- Files rewritten: src/components/financial/CrawlerPage.tsx (complete rewrite, ~830 lines)
+- Files modified: src/app/page.tsx (crawler button passes symbol param)
+- Architecture: web_search → page_reader fallback → cache → error
+- Current limitation: ZAI SDK rate-limited, crawler shows proper error/retry UI
