@@ -24,6 +24,7 @@ import {
   BrainCircuit,
   CheckCircle2,
   AlertCircle,
+  FileText,
 } from 'lucide-react';
 import { FinancialData, DashboardTab, DASHBOARD_TABS, AnnualData, YearlyData, ProductSegment } from '@/lib/financial-types';
 import CommandCenter from '@/components/financial/dashboards/CommandCenter';
@@ -36,6 +37,7 @@ import RiskHealth from '@/components/financial/dashboards/RiskHealth';
 import ValuationBridge from '@/components/financial/dashboards/ValuationBridge';
 import RevenueSankey from '@/components/financial/dashboards/RevenueSankey';
 import CodalInfoBar from '@/components/financial/CodalInfoBar';
+import CrawlerView from '@/components/financial/CrawlerView';
 
 const ICON_MAP: Record<string, React.ElementType> = {
   LayoutGrid,
@@ -60,11 +62,14 @@ const PIPELINE_LABELS: Record<PipelineStep, string> = {
   error: 'خطا',
 };
 
+type ViewMode = 'dashboard' | 'crawler';
+
 export default function Home() {
   const [searchQuery, setSearchQuery] = useState('');
   const [loading, setLoading] = useState(false);
   const [pipelineStep, setPipelineStep] = useState<PipelineStep>('idle');
   const [activeTab, setActiveTab] = useState<DashboardTab>('command-center');
+  const [viewMode, setViewMode] = useState<ViewMode>('dashboard');
   const [financialData, setFinancialData] = useState<FinancialData | null>(null);
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -390,11 +395,11 @@ export default function Home() {
         />
       )}
 
-      {/* Sidebar */}
+      {/* Sidebar — hidden in crawler mode on mobile, always visible on desktop */}
       <aside
-        className={`fixed right-0 top-0 h-full z-50 w-[240px] overflow-y-auto transition-transform duration-300 md:translate-x-0 ${
-          sidebarOpen ? 'translate-x-0' : 'translate-x-full'
-        }`}
+        className={`fixed right-0 top-0 h-full z-50 w-[240px] overflow-y-auto transition-transform duration-300 ${
+          viewMode === 'crawler' ? 'md:translate-x-0 translate-x-full' : 'md:translate-x-0'
+        } ${sidebarOpen ? 'translate-x-0' : 'translate-x-full'}`}
         style={{ background: 'var(--bg-sidebar)', borderLeft: '1px solid var(--border-fin)' }}
       >
         <div className="p-4">
@@ -516,6 +521,29 @@ export default function Home() {
                 {financialData.exchangeRate.toLocaleString('fa-IR')} IRR
               </div>
             </div>
+            {/* View mode toggle */}
+            <div className="flex rounded-md overflow-hidden" style={{ border: '1px solid var(--border-fin)' }}>
+              <button
+                onClick={() => setViewMode('dashboard')}
+                className="px-2.5 py-1.5 text-[10px] font-bold flex items-center gap-1 transition-colors"
+                style={viewMode === 'dashboard'
+                  ? { background: 'rgba(56,189,248,0.15)', color: 'var(--c-blue)' }
+                  : { background: 'transparent', color: 'var(--text-sub)' }}
+              >
+                <LayoutGrid className="w-3 h-3" />
+                <span className="hidden sm:inline">داشبورد</span>
+              </button>
+              <button
+                onClick={() => setViewMode('crawler')}
+                className="px-2.5 py-1.5 text-[10px] font-bold flex items-center gap-1 transition-colors"
+                style={viewMode === 'crawler'
+                  ? { background: 'rgba(56,189,248,0.15)', color: 'var(--c-blue)' }
+                  : { background: 'transparent', color: 'var(--text-sub)' }}
+              >
+                <FileText className="w-3 h-3" />
+                <span className="hidden sm:inline">گزارش‌ها</span>
+              </button>
+            </div>
             <Button
               variant="outline"
               size="sm"
@@ -528,23 +556,41 @@ export default function Home() {
           </div>
         </div>
 
-        {/* Codal Info Bar */}
-        <div className="px-4 md:px-6">
-          <CodalInfoBar meta={financialData.codalMeta} />
-        </div>
+        {/* Codal Info Bar — only in dashboard mode */}
+        {viewMode === 'dashboard' && (
+          <div className="px-4 md:px-6">
+            <CodalInfoBar meta={financialData.codalMeta} />
+          </div>
+        )}
 
-        {/* Dashboard Content */}
+        {/* Main Content Area */}
         <div className="px-4 pb-4 md:px-6 md:pb-6">
           <AnimatePresence mode="wait">
-            <motion.div
-              key={activeTab}
-              initial={{ opacity: 0, y: 10 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: -10 }}
-              transition={{ duration: 0.2 }}
-            >
-              {renderDashboard()}
-            </motion.div>
+            {viewMode === 'crawler' ? (
+              <motion.div
+                key="crawler"
+                initial={{ opacity: 0, y: 10 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -10 }}
+                transition={{ duration: 0.2 }}
+              >
+                <CrawlerView
+                  symbol={financialData.symbol}
+                  companyName={financialData.companyName}
+                  onSwitchToDashboard={() => setViewMode('dashboard')}
+                />
+              </motion.div>
+            ) : (
+              <motion.div
+                key={activeTab}
+                initial={{ opacity: 0, y: 10 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -10 }}
+                transition={{ duration: 0.2 }}
+              >
+                {renderDashboard()}
+              </motion.div>
+            )}
           </AnimatePresence>
         </div>
       </main>

@@ -79,7 +79,7 @@ interface TsetmcCompanyInfo {
   auditorName: string;
 }
 
-async function getCompanyFromTsetmc(symbol: string): Promise<TsetmcCompanyInfo | null> {
+export async function getCompanyFromTsetmc(symbol: string): Promise<TsetmcCompanyInfo | null> {
   try {
     const zai = await ZAI.create();
     const encoded = encodeURIComponent(symbol);
@@ -109,7 +109,7 @@ async function getCompanyFromTsetmc(symbol: string): Promise<TsetmcCompanyInfo |
 }
 
 // ---- Step 1: Search Codal for reports ----
-async function searchCodalReports(
+export async function searchCodalReports(
   symbol: string,
   officialCompanyName?: string
 ): Promise<{
