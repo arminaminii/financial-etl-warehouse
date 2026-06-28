@@ -1,0 +1,942 @@
+     1→'use client';
+     2→
+     3→import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
+     4→import { useRouter } from 'next/navigation';
+     5→import { motion, AnimatePresence } from 'framer-motion';
+     6→import {
+     7→  FileText,
+     8→  ExternalLink,
+     9→  Filter,
+    10→  ChevronDown,
+    11→  ChevronUp,
+    12→  XCircle,
+    13→  RefreshCw,
+    14→  Calendar,
+    15→  Shield,
+    16→  Layers,
+    17→  Search,
+    18→  ArrowRight,
+    19→  BarChart3,
+    20→  Loader2,
+    21→  Terminal,
+    22→  Radio,
+    23→  Globe,
+    24→  Database,
+    25→  CheckCircle2,
+    26→  AlertTriangle,
+    27→  Zap,
+    28→  Copy,
+    29→  Clock,
+    30→  Download,
+    31→} from 'lucide-react';
+    32→import { Button } from '@/components/ui/button';
+    33→import { Input } from '@/components/ui/input';
+    34→
+    35→// ── Types ──
+    36→interface CrawledReport {
+    37→  title: string;
+    38→  url: string;
+    39→  excelUrl: string;
+    40→  letterCode: string;
+    41→  tracingNo: string;
+    42→  date: string;
+    43→  symbol: string;
+    44→  companyName: string;
+    45→  reportType: string;
+    46→  periodType: string;
+    47→  isAudited: boolean;
+    48→  isConsolidated: boolean;
+    49→}
+    50→
+    51→interface CrawlLog {
+    52→  step: string;
+    53→  message: string;
+    54→  status: 'info' | 'success' | 'warn' | 'error';
+    55→  timestamp: number;
+    56→}
+    57→
+    58→interface CrawlerPageProps {
+    59→  initialSymbol?: string;
+    60→}
+    61→
+    62→type SortField = 'date' | 'title' | 'reportType';
+    63→type SortDir = 'asc' | 'desc';
+    64→
+    65→// ── Color maps ──
+    66→const REPORT_TYPE_COLORS: Record<string, string> = {
+    67→  'صورت\u200cهای مالی': 'rgba(56,189,248,0.15)',
+    68→  'سود و زیان': 'rgba(52,211,153,0.15)',
+    69→  'ترازنامه': 'rgba(251,191,36,0.15)',
+    70→  'جریان وجوه نقد': 'rgba(168,85,247,0.15)',
+    71→  'تغییرات حقوق صاحبان': 'rgba(248,113,113,0.15)',
+    72→  'گزارش تفسیری': 'rgba(56,189,248,0.1)',
+    73→  'یادداشت و پیوست': 'rgba(148,163,184,0.1)',
+    74→  'اطلاعات پایه': 'rgba(251,191,36,0.1)',
+    75→  'سایر': 'rgba(148,163,184,0.08)',
+    76→};
+    77→
+    78→const REPORT_TYPE_TEXT_COLORS: Record<string, string> = {
+    79→  'صورت\u200cهای مالی': 'var(--c-blue)',
+    80→  'سود و زیان': 'var(--c-green)',
+    81→  'ترازنامه': 'var(--c-yellow)',
+    82→  'جریان وجوه نقد': '#a855f7',
+    83→  'تغییرات حقوق صاحبان': 'var(--c-red)',
+    84→  'گزارش تفسیری': 'var(--c-blue)',
+    85→  'یادداشت و پیوست': 'var(--text-sub)',
+    86→  'اطلاعات پایه': 'var(--c-yellow)',
+    87→  'سایر': 'var(--text-sub)',
+    88→};
+    89→
+    90→const LOG_STATUS_STYLES: Record<string, { color: string; icon: React.ElementType }> = {
+    91→  info: { color: 'var(--c-blue)', icon: Radio },
+    92→  success: { color: 'var(--c-green)', icon: CheckCircle2 },
+    93→  warn: { color: 'var(--c-yellow)', icon: AlertTriangle },
+    94→  error: { color: 'var(--c-red)', icon: XCircle },
+    95→};
+    96→
+    97→// ── Main Component ──
+    98→export default function CrawlerPage({ initialSymbol }: CrawlerPageProps) {
+    99→  const router = useRouter();
+   100→  const hasAutoSearched = useRef(false);
+   101→  const logContainerRef = useRef<HTMLDivElement>(null);
+   102→  const autoScrollRef = useRef(true);
+   103→
+   104→  // Search state
+   105→  const [searchQuery, setSearchQuery] = useState(initialSymbol || '');
+   106→  const [crawling, setCrawling] = useState(false);
+   107→  const [activeSymbol, setActiveSymbol] = useState('');
+   108→  const [companyName, setCompanyName] = useState('');
+   109→
+   110→  // Data
+   111→  const [reports, setReports] = useState<CrawledReport[]>([]);
+   112→  const [logs, setLogs] = useState<CrawlLog[]>([]);
+   113→  const [error, setError] = useState<string | null>(null);
+   114→  const [duration, setDuration] = useState(0);
+   115→  const [totalRaw, setTotalRaw] = useState(0);
+   116→  const [totalFinal, setTotalFinal] = useState(0);
+   117→  const [retryCountdown, setRetryCountdown] = useState(0);
+   118→  const retryTimerRef = useRef<NodeJS.Timeout | null>(null);
+   119→  const [quotaInfo, setQuotaInfo] = useState<{ dailyRemaining: number; dailyLimit: number; min10Remaining: number; isDailyExhausted: boolean; isMin10Exhausted: boolean } | null>(null);
+   120→  const [cachedAt, setCachedAt] = useState<string | null>(null);
+   121→  const [crawlMethod, setCrawlMethod] = useState<string | null>(null);
+   122→
+   123→  // Filters
+   124→  const [searchFilter, setSearchFilter] = useState('');
+   125→  const [auditedFilter, setAuditedFilter] = useState<'all' | 'audited' | 'not-audited'>('all');
+   126→  const [periodFilter, setPeriodFilter] = useState<'all' | 'سالانه' | 'میانی' | 'سایر'>('all');
+   127→  const [typeFilter, setTypeFilter] = useState<string>('all');
+   128→  const [sortField, setSortField] = useState<SortField>('date');
+   129→  const [sortDir, setSortDir] = useState<SortDir>('desc');
+   130→  const [expandedIdx, setExpandedIdx] = useState<number | null>(null);
+   131→  const [showFilters, setShowFilters] = useState(false);
+   132→  const [showTerminal, setShowTerminal] = useState(true);
+   133→
+   134→  // Auto-scroll logs
+   135→  useEffect(() => {
+   136→    if (autoScrollRef.current && logContainerRef.current) {
+   137→      logContainerRef.current.scrollTop = logContainerRef.current.scrollHeight;
+   138→    }
+   139→  }, [logs]);
+   140→
+   141→  // ── Crawl function ──
+   142→  const doCrawl = useCallback(async (query?: string) => {
+   143→    const q = (query || searchQuery).trim();
+   144→    if (!q) return;
+   145→
+   146→    if (retryTimerRef.current) { clearInterval(retryTimerRef.current); retryTimerRef.current = null; }
+   147→    setRetryCountdown(0);
+   148→
+   149→    setCrawling(true);
+   150→    setError(null);
+   151→    setReports([]);
+   152→    setLogs([]);
+   153→    setTotalRaw(0);
+   154→    setTotalFinal(0);
+   155→    setDuration(0);
+   156→    setActiveSymbol(q);
+   157→    setCompanyName(q);
+   158→    setShowTerminal(true);
+   159→
+   160→    try {
+   161→      const res = await fetch(`/api/crawl/reports?symbol=${encodeURIComponent(q)}`);
+   162→      const json = await res.json();
+   163→
+   164→      setLogs(json.logs || []);
+   165→      setDuration(json.duration || 0);
+   166→
+   167→      // Quota info
+   168→      if (json.quotaInfo) setQuotaInfo(json.quotaInfo);
+   169→      else setQuotaInfo(null);
+   170→
+   171→      if (json.crawlFailed || json.error) {
+   172→        setError(json.message || 'خطا در دریافت اطلاعات از کدال');
+   173→        // Don't auto-retry for daily quota exhaustion — would waste time
+   174→        const isDailyGone = json.quotaInfo?.isDailyExhausted;
+   175→        setRetryCountdown(isDailyGone ? 0 : (json.retryAfter || 30));
+   176→        return;
+   177→      }
+   178→
+   179→      setReports(json.reports || []);
+   180→      setCompanyName(json.companyName || q);
+   181→      setTotalRaw(json.totalRaw || 0);
+   182→      setTotalFinal(json.totalFinal || 0);
+   183→      setActiveSymbol(json.symbol || q);
+   184→      setCrawlMethod(json.crawlMethod || null);
+   185→      setCachedAt(json.cachedAt || (json.fromCache ? new Date().toISOString() : null));
+   186→    } catch (err) {
+   187→      setError(err instanceof Error ? err.message : 'خطای نامشخص');
+   188→      setRetryCountdown(30);
+   189→    } finally {
+   190→      setCrawling(false);
+   191→    }
+   192→  }, [searchQuery]);
+   193→
+   194→  // Auto-crawl on mount
+   195→  useEffect(() => {
+   196→    if (initialSymbol && !hasAutoSearched.current) {
+   197→      hasAutoSearched.current = true;
+   198→      doCrawl(initialSymbol);
+   199→    }
+   200→  }, [initialSymbol]);
+   201→
+   202→  const refresh = useCallback(() => {
+   203→    if (retryTimerRef.current) { clearInterval(retryTimerRef.current); retryTimerRef.current = null; }
+   204→    setRetryCountdown(0);
+   205→    if (activeSymbol) doCrawl(activeSymbol);
+   206→  }, [activeSymbol, doCrawl]);
+   207→
+   208→  const nocacheRefresh = useCallback(() => {
+   209→    if (!activeSymbol) return;
+   210→    const q = activeSymbol;
+   211→    if (retryTimerRef.current) { clearInterval(retryTimerRef.current); retryTimerRef.current = null; }
+   212→    setRetryCountdown(0);
+   213→    setCrawling(true);
+   214→    setError(null);
+   215→    setLogs([]);
+   216→    setReports([]);
+   217→    setShowTerminal(true);
+   218→    fetch(`/api/crawl/reports?symbol=${encodeURIComponent(q)}&nocache=1`)
+   219→      .then(res => res.json())
+   220→      .then(json => {
+   221→        setLogs(json.logs || []);
+   222→        setDuration(json.duration || 0);
+   223→        if (json.quotaInfo) setQuotaInfo(json.quotaInfo);
+   224→        else setQuotaInfo(null);
+   225→        if (json.crawlFailed || json.error) {
+   226→          setError(json.message || 'خطا در دریافت اطلاعات از کدال');
+   227→          const isDailyGone = json.quotaInfo?.isDailyExhausted;
+   228→          setRetryCountdown(isDailyGone ? 0 : (json.retryAfter || 30));
+   229→          return;
+   230→        }
+   231→        setReports(json.reports || []);
+   232→        setCompanyName(json.companyName || q);
+   233→        setTotalRaw(json.totalRaw || 0);
+   234→        setTotalFinal(json.totalFinal || 0);
+   235→        setCrawlMethod(json.crawlMethod || null);
+   236→        setCachedAt(json.cachedAt || (json.fromCache ? new Date().toISOString() : null));
+   237→      })
+   238→      .catch(err => { setError(err.message); setRetryCountdown(30); })
+   239→      .finally(() => setCrawling(false));
+   240→  }, [activeSymbol]);
+   241→
+   242→  // Cleanup retry timer on unmount
+   243→  useEffect(() => () => { if (retryTimerRef.current) clearInterval(retryTimerRef.current); }, []);
+   244→
+   245→  // Auto-retry countdown
+   246→  useEffect(() => {
+   247→    if (retryCountdown <= 0 || crawling) return;
+   248→    const timer = setInterval(() => {
+   249→      setRetryCountdown(prev => {
+   250→        if (prev <= 1) {
+   251→          clearInterval(timer);
+   252→          if (activeSymbol && !crawling) doCrawl(activeSymbol);
+   253→          return 0;
+   254→        }
+   255→        return prev - 1;
+   256→      });
+   257→    }, 1000);
+   258→    retryTimerRef.current = timer;
+   259→    return () => clearInterval(timer);
+   260→  }, [retryCountdown, activeSymbol, crawling, doCrawl]);
+   261→
+   262→  // ── Filter / sort ──
+   263→  const reportTypes = useMemo(() => {
+   264→    const types = new Set(reports.map(r => r.reportType));
+   265→    return Array.from(types).sort();
+   266→  }, [reports]);
+   267→
+   268→  const filtered = useMemo(() => {
+   269→    let result = reports;
+   270→    if (searchFilter.trim()) {
+   271→      const q = searchFilter.trim().toLowerCase();
+   272→      result = result.filter(r =>
+   273→        r.title.toLowerCase().includes(q) || r.companyName.toLowerCase().includes(q)
+   274→      );
+   275→    }
+   276→    if (auditedFilter === 'audited') result = result.filter(r => r.isAudited);
+   277→    else if (auditedFilter === 'not-audited') result = result.filter(r => !r.isAudited);
+   278→    if (periodFilter !== 'all') result = result.filter(r => r.periodType === periodFilter);
+   279→    if (typeFilter !== 'all') result = result.filter(r => r.reportType === typeFilter);
+   280→
+   281→    result.sort((a, b) => {
+   282→      let cmp = 0;
+   283→      if (sortField === 'date') cmp = (a.date || '').localeCompare(b.date || '');
+   284→      else if (sortField === 'title') cmp = a.title.localeCompare(b.title, 'fa');
+   285→      else cmp = a.reportType.localeCompare(b.reportType, 'fa');
+   286→      return sortDir === 'asc' ? cmp : -cmp;
+   287→    });
+   288→    return result;
+   289→  }, [reports, searchFilter, auditedFilter, periodFilter, typeFilter, sortField, sortDir]);
+   290→
+   291→  const toggleSort = (field: SortField) => {
+   292→    if (sortField === field) setSortDir(d => d === 'asc' ? 'desc' : 'asc');
+   293→    else { setSortField(field); setSortDir('desc'); }
+   294→  };
+   295→
+   296→  const hasFilters = auditedFilter !== 'all' || periodFilter !== 'all' || typeFilter !== 'all';
+   297→  const crawlingPhase = logs.filter(l => l.status === 'success').length;
+   298→
+   299→  // ── Render ──
+   300→  return (
+   301→    <div className="min-h-screen flex flex-col" style={{ background: 'var(--bg-app)' }}>
+   302→      {/* ═══ HEADER ═══ */}
+   303→      <header
+   304→        className="sticky top-0 z-30 px-4 md:px-8 py-3 border-b"
+   305→        style={{ background: 'var(--bg-app)', borderColor: 'var(--border-fin)' }}
+   306→      >
+   307→        <div className="max-w-7xl mx-auto flex items-center justify-between gap-4">
+   308→          <div className="flex items-center gap-3">
+   309→            <Button
+   310→              variant="ghost"
+   311→              size="sm"
+   312→              onClick={() => router.back()}
+   313→              className="gap-1.5 text-xs text-[var(--text-sub)] hover:text-white -ml-2"
+   314→            >
+   315→              <ArrowRight className="w-4 h-4" />
+   316→              بازگشت
+   317→            </Button>
+   318→            <div className="w-px h-6 bg-[var(--border-fin)]" />
+   319→            <div className="flex items-center gap-2">
+   320→              <div className="w-8 h-8 rounded-lg flex items-center justify-center" style={{ background: 'rgba(52,211,153,0.15)' }}>
+   321→                <Globe className="w-4 h-4" style={{ color: 'var(--c-green)' }} />
+   322→              </div>
+   323→              <div>
+   324→                <h1 className="text-sm font-black text-white m-0 leading-tight">Codal Crawler</h1>
+   325→                <p className="text-[10px] text-[var(--text-sub)] m-0">Web Scraper Engine</p>
+   326→              </div>
+   327→            </div>
+   328→          </div>
+   329→
+   330→          <div className="flex items-center gap-2">
+   331→            {activeSymbol && !crawling && (
+   332→              <Button
+   333→                size="sm"
+   334→                onClick={refresh}
+   335→                variant="outline"
+   336→                className="gap-1.5 text-xs border-[var(--border-fin)] text-[var(--text-sub)] hover:text-white"
+   337→              >
+   338→                <RefreshCw className="w-3.5 h-3.5" />
+   339→                <span className="hidden sm:inline">Re-crawl</span>
+   340→              </Button>
+   341→            )}
+   342→            <Button
+   343→              size="sm"
+   344→              onClick={() => setShowTerminal(t => !t)}
+   345→              variant="outline"
+   346→              className="gap-1.5 text-xs border-[var(--border-fin)] text-[var(--text-sub)] hover:text-white"
+   347→            >
+   348→              <Terminal className="w-3.5 h-3.5" />
+   349→              <span className="hidden sm:inline">Terminal</span>
+   350→            </Button>
+   351→            {activeSymbol && (
+   352→              <Button
+   353→                size="sm"
+   354→                onClick={() => router.push('/')}
+   355→                className="gap-1.5 text-xs"
+   356→                style={{ background: 'rgba(56,189,248,0.15)', color: 'var(--c-blue)', border: '1px solid rgba(56,189,248,0.25)' }}
+   357→                variant="outline"
+   358→              >
+   359→                <BarChart3 className="w-3.5 h-3.5" />
+   360→                <span className="hidden sm:inline">Dashboard</span>
+   361→              </Button>
+   362→            )}
+   363→          </div>
+   364→        </div>
+   365→      </header>
+   366→
+   367→      {/* ═══ SEARCH BAR ═══ */}
+   368→      <div className="px-4 md:px-8 py-4 border-b" style={{ borderColor: 'var(--border-fin)' }}>
+   369→        <div className="max-w-7xl mx-auto">
+   370→          <div className="flex gap-3 max-w-xl">
+   371→            <div className="relative flex-1">
+   372→              <Search className="absolute right-3 top-1/2 -translate-y-1/2 w-4 h-4 text-[var(--text-sub)]" />
+   373→              <Input
+   374→                placeholder="نام شرکت یا نماد بورسی..."
+   375→                value={searchQuery}
+   376→                onChange={(e) => setSearchQuery(e.target.value)}
+   377→                onKeyDown={(e) => { if (e.key === 'Enter') doCrawl(); }}
+   378→                className="h-11 pr-10 text-sm bg-[rgba(0,0,0,0.3)] border-[var(--border-fin)] text-white placeholder:text-[var(--text-sub)] focus:border-[var(--c-green)]"
+   379→                dir="rtl"
+   380→                disabled={crawling}
+   381→                autoComplete="off"
+   382→              />
+   383→            </div>
+   384→            <Button
+   385→              onClick={() => doCrawl()}
+   386→              disabled={crawling || !searchQuery.trim()}
+   387→              className="h-11 px-6 font-bold gap-2"
+   388→              style={{ background: 'var(--c-green)', color: '#0b1120' }}
+   389→            >
+   390→              {crawling ? <Loader2 className="w-4 h-4 animate-spin" /> : <Zap className="w-4 h-4" />}
+   391→              <span>{crawling ? 'Crawling...' : 'Crawl'}</span>
+   392→            </Button>
+   393→          </div>
+   394→        </div>
+   395→      </div>
+   396→
+   397→      {/* ═══ MAIN CONTENT ═══ */}
+   398→      <main className="flex-1 px-4 md:px-8 py-4">
+   399→        <div className="max-w-7xl mx-auto space-y-4">
+   400→
+   401→          {/* ── Terminal Panel ── */}
+   402→          <AnimatePresence>
+   403→            {showTerminal && logs.length > 0 && (
+   404→              <motion.div
+   405→                initial={{ height: 0, opacity: 0 }}
+   406→                animate={{ height: 'auto', opacity: 1 }}
+   407→                exit={{ height: 0, opacity: 0 }}
+   408→                transition={{ duration: 0.25 }}
+   409→                className="overflow-hidden"
+   410→              >
+   411→                <div
+   412→                  className="rounded-xl overflow-hidden"
+   413→                  style={{ background: '#0a0e1a', border: '1px solid var(--border-fin)' }}
+   414→                >
+   415→                  {/* Terminal header */}
+   416→                  <div className="flex items-center justify-between px-4 py-2 border-b" style={{ borderColor: 'rgba(255,255,255,0.06)' }}>
+   417→                    <div className="flex items-center gap-2">
+   418→                      <Terminal className="w-3.5 h-3.5 text-[var(--text-sub)]" />
+   419→                      <span className="text-[11px] font-mono text-[var(--text-sub)]">crawl-engine</span>
+   420→                      {crawling && (
+   421→                        <span className="flex items-center gap-1 text-[10px] font-mono" style={{ color: 'var(--c-green)' }}>
+   422→                          <span className="w-1.5 h-1.5 rounded-full bg-[var(--c-green)] animate-pulse" />
+   423→                          RUNNING
+   424→                        </span>
+   425→                      )}
+   426→                      {!crawling && reports.length > 0 && (
+   427→                        <span className="text-[10px] font-mono" style={{ color: 'var(--c-green)' }}>
+   428→                          DONE ✓
+   429→                        </span>
+   430→                      )}
+   431→                    </div>
+   432→                    <div className="flex items-center gap-3 text-[10px] font-mono text-[var(--text-sub)]">
+   433→                      {totalRaw > 0 && <span>raw: {totalRaw}</span>}
+   434→                      {totalFinal > 0 && <span>parsed: {totalFinal}</span>}
+   435→                      {duration > 0 && <span>{(duration / 1000).toFixed(1)}s</span>}
+   436→                    </div>
+   437→                  </div>
+   438→
+   439→                  {/* Terminal body */}
+   440→                  <div
+   441→                    ref={logContainerRef}
+   442→                    className="px-4 py-3 space-y-1 max-h-48 overflow-y-auto font-mono text-[11px] leading-relaxed"
+   443→                    style={{ scrollbarWidth: 'thin', scrollbarColor: 'rgba(255,255,255,0.1) transparent' }}
+   444→                  >
+   445→                    {logs.map((log, i) => {
+   446→                      const style = LOG_STATUS_STYLES[log.status] || LOG_STATUS_STYLES.info;
+   447→                      const LogIcon = style.icon;
+   448→                      return (
+   449→                        <motion.div
+   450→                          key={i}
+   451→                          initial={{ opacity: 0, x: -8 }}
+   452→                          animate={{ opacity: 1, x: 0 }}
+   453→                          transition={{ duration: 0.15 }}
+   454→                          className="flex items-start gap-2"
+   455→                        >
+   456→                          <span style={{ color: style.color }} className="mt-px flex-shrink-0">
+   457→                            <LogIcon className="w-3 h-3" />
+   458→                          </span>
+   459→                          <span className="text-[var(--text-sub)] flex-shrink-0 min-w-[28px]">
+   460→                            {String(log.timestamp / 1000).padStart(4, '0')}s
+   461→                          </span>
+   462→                          <span style={{ color: log.status === 'error' ? 'var(--c-red)' : 'rgba(255,255,255,0.75)' }}>
+   463→                            {log.message}
+   464→                          </span>
+   465→                        </motion.div>
+   466→                      );
+   467→                    })}
+   468→                    {crawling && (
+   469→                      <motion.span
+   470→                        animate={{ opacity: [0.3, 1, 0.3] }}
+   471→                        transition={{ repeat: Infinity, duration: 1.2 }}
+   472→                        className="text-[var(--c-green)]"
+   473→                      >
+   474→                        ▊
+   475→                      </motion.span>
+   476→                    )}
+   477→                  </div>
+   478→                </div>
+   479→              </motion.div>
+   480→            )}
+   481→          </AnimatePresence>
+   482→
+   483→          {/* ── Error + Auto-retry ── */ }
+   484→          {error && (
+   485→            <motion.div
+   486→              initial={{ opacity: 0, y: 10 }}
+   487→              animate={{ opacity: 1, y: 0 }}
+   488→              className="p-5 rounded-xl"
+   489→              style={{ background: 'var(--bg-card)', border: '1px solid var(--border-fin)' }}
+   490→            >
+   491→              <div className="flex items-start gap-3 mb-4">
+   492→                <div className="w-10 h-10 rounded-full flex items-center justify-center flex-shrink-0" style={{ background: quotaInfo?.isDailyExhausted ? 'rgba(251,191,36,0.12)' : 'rgba(248,113,113,0.12)' }}>
+   493→                  {retryCountdown > 0 ? (
+   494→                    <span className="font-mono text-sm font-bold" style={{ color: quotaInfo?.isDailyExhausted ? 'var(--c-yellow)' : 'var(--c-red)' }}>{retryCountdown > 60 ? `${Math.ceil(retryCountdown / 60)}m` : retryCountdown}s</span>
+   495→                  ) : (
+   496→                    <XCircle className="w-5 h-5" style={{ color: quotaInfo?.isDailyExhausted ? 'var(--c-yellow)' : 'var(--c-red)' }} />
+   497→                  )}
+   498→                </div>
+   499→                <div className="flex-1 min-w-0">
+   500→                  <p className="text-sm font-bold text-white mb-1">
+   501→                    {quotaInfo?.isDailyExhausted ? 'سهمیه روزانه تمام شده' : 'خطا در کرال'}
+   502→                  </p>
+   503→                  <p className="text-xs text-[var(--text-sub)] leading-relaxed">{error}</p>
+   504→                  {quotaInfo?.isDailyExhausted && (
+   505→                    <div className="mt-2 p-2.5 rounded-lg text-xs space-y-1" style={{ background: 'rgba(251,191,36,0.08)', border: '1px solid rgba(251,191,36,0.15)' }}>
+   506→                      <div className="flex items-center justify-between">
+   507→                        <span style={{ color: 'var(--c-yellow)' }}>سهمیه روزانه:</span>
+   508→                        <span className="font-mono" style={{ color: 'var(--c-red)' }}>{quotaInfo.dailyRemaining} / {quotaInfo.dailyLimit}</span>
+   509→                      </div>
+   510→                      <div className="flex items-center justify-between">
+   511→                        <span style={{ color: 'var(--c-yellow)' }}>سهمیه ۱۰ دقیقه‌ای:</span>
+   512→                        <span className="font-mono" style={{ color: 'var(--c-green)' }}>{quotaInfo.min10Remaining} / —</span>
+   513→                      </div>
+   514→                      <p className="pt-1" style={{ color: 'var(--text-sub)', opacity: 0.7 }}>
+   515→                        سهمیه روزانه به‌زودی ریست می‌شود. سیستم به‌صورت خودکار تلاش مجدد خواهد کرد.
+   516→                      </p>
+   517→                    </div>
+   518→                  )}
+   519→                  {retryCountdown > 0 && !quotaInfo?.isDailyExhausted && (
+   520→                    <p className="text-xs mt-1.5" style={{ color: 'var(--c-yellow)' }}>
+   521→                      تلاش مجدد خودکار در {retryCountdown} ثانیه...
+   522→                    </p>
+   523→                  )}
+   524→                </div>
+   525→              </div>
+   526→
+   527→              <Button
+   528→                variant="outline"
+   529→                size="sm"
+   530→                onClick={refresh}
+   531→                disabled={crawling || retryCountdown > 0}
+   532→                className="w-full sm:w-auto gap-2 border-[var(--border-fin)] text-[var(--text-sub)] hover:text-white"
+   533→              >
+   534→                {crawling ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <RefreshCw className="w-3.5 h-3.5" />}
+   535→                تلاش مجدد دستی
+   536→              </Button>
+   537→            </motion.div>
+   538→          )}
+   539→
+   540→          {/* ── Active symbol header ── */}
+   541→          {activeSymbol && (
+   542→            <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }}>
+   543→              <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
+   544→                <div className="flex items-center gap-3">
+   545→                  <div className="w-10 h-10 rounded-lg flex items-center justify-center" style={{ background: 'rgba(52,211,153,0.15)' }}>
+   546→                    <Database className="w-5 h-5" style={{ color: 'var(--c-green)' }} />
+   547→                  </div>
+   548→                  <div>
+   549→                    <div className="flex items-center gap-2">
+   550→                      <span className="text-lg font-black text-white">{activeSymbol}</span>
+   551→                      {companyName !== activeSymbol && companyName && (
+   552→                        <span className="text-sm text-[var(--text-sub)]">— {companyName}</span>
+   553→                      )}
+   554→                      {cachedAt && (
+   555→                        <span className="text-[10px] px-1.5 py-0.5 rounded" style={{ background: 'rgba(56,189,248,0.1)', color: 'var(--c-blue)' }}>
+   556→                          کش
+   557→                        </span>
+   558→                      )}
+   559→                      {crawlMethod && !cachedAt && (
+   560→                        <span className="text-[10px] px-1.5 py-0.5 rounded" style={{ background: 'rgba(52,211,153,0.1)', color: 'var(--c-green)' }}>
+   561→                          {crawlMethod}
+   562→                        </span>
+   563→                      )}
+   564→                    </div>
+   565→                    <div className="flex items-center gap-3 mt-0.5">
+   566→                      <span className="text-[11px] text-[var(--text-sub)] flex items-center gap-1">
+   567→                        <FileText className="w-3 h-3" />
+   568→                        {crawling ? 'در حال کرال...' : `${filtered.length} گزارش از ${reports.length} مورد`}
+   569→                      </span>
+   570→                      {!crawling && reports.length > 0 && (
+   571→                        <>
+   572→                          <span className="text-[11px] text-[var(--text-sub)]">|</span>
+   573→                          <span className="text-[11px] flex items-center gap-1" style={{ color: 'var(--c-green)' }}>
+   574→                            <Shield className="w-3 h-3" />
+   575→                            حسابرسی‌شده: {reports.filter(r => r.isAudited).length}
+   576→                          </span>
+   577→                          <span className="text-[11px] flex items-center gap-1" style={{ color: 'var(--c-yellow)' }}>
+   578→                            <Clock className="w-3 h-3" />
+   579→                            سالانه: {reports.filter(r => r.periodType === 'سالانه').length}
+   580→                          </span>
+   581→                        </>
+   582→                      )}
+   583→                    </div>
+   584→                  </div>
+   585→                </div>
+   586→              </div>
+   587→            </motion.div>
+   588→          )}
+   589→
+   590→          {/* ── Empty state (no search yet) ── */}
+   591→          {!activeSymbol && !error && !crawling && (
+   592→            <div className="py-20 text-center">
+   593→              <div className="w-16 h-16 rounded-2xl mx-auto mb-4 flex items-center justify-center" style={{ background: 'rgba(52,211,153,0.1)', border: '1px solid rgba(52,211,153,0.15)' }}>
+   594→                <Globe className="w-8 h-8" style={{ color: 'var(--c-green)', opacity: 0.6 }} />
+   595→              </div>
+   596→              <p className="text-sm text-white font-bold mb-1">Web Crawler Ready</p>
+   597→              <p className="text-xs text-[var(--text-sub)]">نماد بورسی را وارد کنید تا تمام گزارش‌های کدال کرال شوند</p>
+   598→            </div>
+   599→          )}
+   600→
+   601→          {/* ── Loading skeleton ── */}
+   602→          {crawling && reports.length === 0 && (
+   603→            <div className="space-y-2">
+   604→              {Array.from({ length: 6 }).map((_, i) => (
+   605→                <div key={i} className="p-4 rounded-lg" style={{ background: 'var(--bg-card)', border: '1px solid var(--border-fin)' }}>
+   606→                  <div className="flex items-center gap-4">
+   607→                    <div className="h-4 w-20 rounded bg-white/5 animate-pulse" />
+   608→                    <div className="h-4 flex-1 rounded bg-white/5 animate-pulse" />
+   609→                    <div className="h-4 w-24 rounded bg-white/5 animate-pulse" />
+   610→                    <div className="h-4 w-16 rounded bg-white/5 animate-pulse" />
+   611→                  </div>
+   612→                </div>
+   613→              ))}
+   614→            </div>
+   615→          )}
+   616→
+   617→          {/* ── No results (API returned 0 matching reports for this symbol) ── */}
+   618→          {!crawling && activeSymbol && !error && reports.length === 0 && (
+   619→            <div className="p-8 text-center rounded-xl" style={{ background: 'var(--bg-card)', border: '1px solid var(--border-fin)' }}>
+   620→              <FileText className="w-10 h-10 mx-auto mb-3 text-[var(--text-sub)]" />
+   621→              <p className="text-sm text-[var(--text-sub)]">گزارشی برای این نماد در کدال یافت نشد</p>
+   622→              <p className="text-xs text-[var(--text-sub)] mt-1 opacity-60">تعداد نتایج خام دریافت‌شده: {totalRaw}</p>
+   623→            </div>
+   624→          )}
+   625→
+   626→          {/* ═══ FILTERS ═══ */}
+   627→          {!crawling && filtered.length > 0 && (
+   628→            <div className="p-3 rounded-xl" style={{ background: 'var(--bg-card)', border: '1px solid var(--border-fin)' }}>
+   629→              <div className="flex items-center gap-3 flex-wrap">
+   630→                <div className="relative flex-1 min-w-[200px]">
+   631→                  <Search className="absolute right-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-[var(--text-sub)]" />
+   632→                  <Input
+   633→                    placeholder="فیلتر عنوان..."
+   634→                    value={searchFilter}
+   635→                    onChange={(e) => setSearchFilter(e.target.value)}
+   636→                    className="h-8 pr-9 text-xs bg-[rgba(0,0,0,0.3)] border-[var(--border-fin)] text-white placeholder:text-[var(--text-sub)]"
+   637→                    dir="rtl"
+   638→                  />
+   639→                </div>
+   640→                <button
+   641→                  onClick={() => setShowFilters(!showFilters)}
+   642→                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs border border-[var(--border-fin)] text-[var(--text-sub)] hover:text-white hover:bg-white/5 transition-colors"
+   643→                >
+   644→                  <Filter className="w-3.5 h-3.5" />
+   645→                  فیلترها
+   646→                  {hasFilters && <span className="w-2 h-2 rounded-full" style={{ background: 'var(--c-blue)' }} />}
+   647→                </button>
+   648→              </div>
+   649→
+   650→              <AnimatePresence>
+   651→                {showFilters && (
+   652→                  <motion.div
+   653→                    initial={{ height: 0, opacity: 0 }}
+   654→                    animate={{ height: 'auto', opacity: 1 }}
+   655→                    exit={{ height: 0, opacity: 0 }}
+   656→                    transition={{ duration: 0.2 }}
+   657→                    className="overflow-hidden"
+   658→                  >
+   659→                    <div className="flex flex-wrap gap-3 mt-3 pt-3 border-t border-[var(--border-fin)]">
+   660→                      <FilterGroup label="حسابرسی:" value={auditedFilter} onChange={setAuditedFilter}
+   661→                        options={[
+   662→                          { v: 'all', l: 'همه' },
+   663→                          { v: 'audited', l: 'حسابرسی‌شده' },
+   664→                          { v: 'not-audited', l: 'غیرحسابرسی' },
+   665→                        ]}
+   666→                      />
+   667→                      <FilterGroup label="دوره:" value={periodFilter} onChange={setPeriodFilter}
+   668→                        options={[
+   669→                          { v: 'all', l: 'همه' },
+   670→                          { v: 'سالانه', l: 'سالانه' },
+   671→                          { v: 'میانی', l: 'میانی' },
+   672→                          { v: 'سایر', l: 'سایر' },
+   673→                        ]}
+   674→                      />
+   675→                      {reportTypes.length > 1 && (
+   676→                        <div className="flex items-center gap-1.5">
+   677→                          <span className="text-[10px] text-[var(--text-sub)]">نوع:</span>
+   678→                          <FilterBtn active={typeFilter === 'all'} onClick={() => setTypeFilter('all')}>همه</FilterBtn>
+   679→                          {reportTypes.filter(t => t !== 'سایر').map(t => (
+   680→                            <FilterBtn key={t} active={typeFilter === t} onClick={() => setTypeFilter(t)}
+   681→                              activeBg={REPORT_TYPE_COLORS[t]} activeColor={REPORT_TYPE_TEXT_COLORS[t]}>
+   682→                              {t}
+   683→                            </FilterBtn>
+   684→                          ))}
+   685→                        </div>
+   686→                      )}
+   687→                    </div>
+   688→                  </motion.div>
+   689→                )}
+   690→              </AnimatePresence>
+   691→            </div>
+   692→          )}
+   693→
+   694→          {/* ═══ REPORTS TABLE ═══ */}
+   695→          {!crawling && !error && filtered.length > 0 && (
+   696→            <div className="rounded-xl overflow-hidden" style={{ background: 'var(--bg-card)', border: '1px solid var(--border-fin)' }}>
+   697→              {/* Table Header */}
+   698→              <div className="hidden sm:grid grid-cols-[1fr_120px_100px_80px_80px_60px] gap-2 px-4 py-2.5 text-[10px] font-bold text-[var(--text-sub)] uppercase tracking-wider border-b" style={{ borderColor: 'var(--border-fin)' }}>
+   699→                <button onClick={() => toggleSort('title')} className="flex items-center gap-1 text-right hover:text-white transition-colors">
+   700→                  عنوان گزارش <SortIcon field="title" current={sortField} dir={sortDir} />
+   701→                </button>
+   702→                <button onClick={() => toggleSort('date')} className="flex items-center gap-1 hover:text-white transition-colors">
+   703→                  تاریخ <SortIcon field="date" current={sortField} dir={sortDir} />
+   704→                </button>
+   705→                <div>نوع گزارش</div>
+   706→                <div>دوره</div>
+   707→                <div>وضعیت</div>
+   708→                <div>لینک</div>
+   709→              </div>
+   710→
+   711→              {/* Rows */}
+   712→              {filtered.map((report, idx) => (
+   713→                <motion.div
+   714→                  key={report.url}
+   715→                  initial={{ opacity: 0 }}
+   716→                  animate={{ opacity: 1 }}
+   717→                  transition={{ delay: Math.min(idx * 0.03, 0.5) }}
+   718→                >
+   719→                  <button
+   720→                    onClick={() => setExpandedIdx(expandedIdx === idx ? null : idx)}
+   721→                    className="w-full px-4 py-3 flex flex-col sm:grid sm:grid-cols-[1fr_120px_100px_80px_80px_60px] gap-2 items-start sm:items-center text-right hover:bg-white/[0.03] transition-colors border-b last:border-b-0"
+   722→                    style={{ borderColor: 'var(--border-fin)' }}
+   723→                  >
+   724→                    {/* Title */}
+   725→                    <div className="flex-1 min-w-0">
+   726→                      <div className="flex items-center gap-2">
+   727→                        <FileText className="w-3.5 h-3.5 flex-shrink-0 text-[var(--text-sub)]" />
+   728→                        <span className="text-sm text-white font-medium truncate">{report.title}</span>
+   729→                      </div>
+   730→                      {/* Mobile-only details */}
+   731→                      <div className="flex items-center gap-2 mt-1 sm:hidden flex-wrap">
+   732→                        {report.date && (
+   733→                          <span className="text-[10px] text-[var(--text-sub)] flex items-center gap-0.5">
+   734→                            <Calendar className="w-2.5 h-2.5" />{report.date}
+   735→                          </span>
+   736→                        )}
+   737→                        <TypeBadge type={report.reportType} />
+   738→                        <PeriodBadge period={report.periodType} />
+   739→                        {report.isAudited ? (
+   740→                          <span className="text-[10px] flex items-center gap-0.5" style={{ color: 'var(--c-green)' }}><Shield className="w-2.5 h-2.5" />حسابرسی</span>
+   741→                        ) : null}
+   742→                      </div>
+   743→                    </div>
+   744→
+   745→                    {/* Date */}
+   746→                    <div className="hidden sm:flex items-center gap-1 text-xs text-[var(--text-sub)]">
+   747→                      <Calendar className="w-3 h-3" />
+   748→                      {report.date || '—'}
+   749→                    </div>
+   750→
+   751→                    {/* Type */}
+   752→                    <div className="hidden sm:block"><TypeBadge type={report.reportType} /></div>
+   753→
+   754→                    {/* Period */}
+   755→                    <div className="hidden sm:block"><PeriodBadge period={report.periodType} /></div>
+   756→
+   757→                    {/* Status */}
+   758→                    <div className="hidden sm:flex justify-end">
+   759→                      {report.isAudited ? (
+   760→                        <div className="flex items-center gap-1 text-[10px]" style={{ color: 'var(--c-green)' }}>
+   761→                          <Shield className="w-3 h-3" /> حسابرسی
+   762→                        </div>
+   763→                      ) : (
+   764→                        <div className="flex items-center gap-1 text-[10px] text-[var(--text-sub)]">
+   765→                          <Layers className="w-3 h-3" /> پیش‌نویس
+   766→                        </div>
+   767→                      )}
+   768→                    </div>
+   769→
+   770→                    {/* Link */}
+   771→                    <div className="hidden sm:flex justify-end">
+   772→                      <a
+   773→                        href={report.url}
+   774→                        target="_blank"
+   775→                        rel="noopener noreferrer"
+   776→                        onClick={e => e.stopPropagation()}
+   777→                        className="p-1.5 rounded-md hover:bg-white/10 transition-colors"
+   778→                        style={{ color: 'var(--c-blue)' }}
+   779→                      >
+   780→                        <ExternalLink className="w-3.5 h-3.5" />
+   781→                      </a>
+   782→                    </div>
+   783→                  </button>
+   784→
+   785→                  {/* Expanded details */}
+   786→                  <AnimatePresence>
+   787→                    {expandedIdx === idx && (
+   788→                      <motion.div
+   789→                        initial={{ height: 0, opacity: 0 }}
+   790→                        animate={{ height: 'auto', opacity: 1 }}
+   791→                        exit={{ height: 0, opacity: 0 }}
+   792→                        transition={{ duration: 0.2 }}
+   793→                        className="overflow-hidden"
+   794→                      >
+   795→                        <div className="px-4 pb-4 pt-1">
+   796→                          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mb-3 p-3 rounded-lg" style={{ background: 'rgba(0,0,0,0.2)' }}>
+   797→                            <DetailItem label="کد نامه" value={report.letterCode} mono />
+   798→                            <DetailItem label="شماره پیگیری" value={report.tracingNo} mono />
+   799→                            <DetailItem label="نوع صورت‌ها" value={report.isConsolidated ? 'تلفیقی' : 'غیرتلفیقی'} />
+   800→                            <DetailItem label="شرکت" value={report.companyName} />
+   801→                          </div>
+   802→                          <div className="flex items-center gap-2 flex-wrap">
+   803→                            <a
+   804→                              href={report.url}
+   805→                              target="_blank"
+   806→                              rel="noopener noreferrer"
+   807→                              className="flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-bold transition-all hover:scale-[1.02]"
+   808→                              style={{ background: 'rgba(56,189,248,0.15)', color: 'var(--c-blue)', border: '1px solid rgba(56,189,248,0.2)' }}
+   809→                            >
+   810→                              <ExternalLink className="w-3 h-3" />
+   811→                              مشاهده در کدال
+   812→                            </a>
+   813→                            {report.excelUrl && (
+   814→                              <a
+   815→                                href={report.excelUrl}
+   816→                                target="_blank"
+   817→                                rel="noopener noreferrer"
+   818→                                className="flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-bold transition-all hover:scale-[1.02]"
+   819→                                style={{ background: 'rgba(52,211,153,0.15)', color: 'var(--c-green)', border: '1px solid rgba(52,211,153,0.2)' }}
+   820→                              >
+   821→                                <Download className="w-3 h-3" />
+   822→                                دانلود اکسل
+   823→                              </a>
+   824→                            )}
+   825→                            <button
+   826→                              onClick={(e) => {
+   827→                                e.stopPropagation();
+   828→                                navigator.clipboard.writeText(report.url);
+   829→                              }}
+   830→                              className="flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-bold transition-all hover:scale-[1.02]"
+   831→                              style={{ background: 'rgba(148,163,184,0.1)', color: 'var(--text-sub)', border: '1px solid rgba(148,163,184,0.15)' }}
+   832→                            >
+   833→                              <Copy className="w-3 h-3" />
+   834→                              کپی لینک
+   835→                            </button>
+   836→                          </div>
+   837→                        </div>
+   838→                      </motion.div>
+   839→                    )}
+   840→                  </AnimatePresence>
+   841→                </motion.div>
+   842→              ))}
+   843→            </div>
+   844→          )}
+   845→
+   846→          {/* ── Summary footer ── */}
+   847→          {!crawling && filtered.length > 0 && (
+   848→            <div className="flex items-center justify-between px-3 py-2 text-[10px] text-[var(--text-sub)]">
+   849→              <span>
+   850→                {filtered.length} گزارش
+   851→                {filtered.length !== reports.length && ` (از ${reports.length} فیلتر شده)`}
+   852→              </span>
+   853→              <div className="flex items-center gap-3">
+   854→                <span>حسابرسی‌شده: {filtered.filter(r => r.isAudited).length}</span>
+   855→                <span>سالانه: {filtered.filter(r => r.periodType === 'سالانه').length}</span>
+   856→                <span>میانی: {filtered.filter(r => r.periodType === 'میانی').length}</span>
+   857→              </div>
+   858→            </div>
+   859→          )}
+   860→        </div>
+   861→      </main>
+   862→
+   863→      {/* ═══ STICKY FOOTER ═══ */}
+   864→      <footer className="sticky bottom-0 px-4 md:px-8 py-3 border-t text-center" style={{ background: 'var(--bg-app)', borderColor: 'var(--border-fin)' }}>
+   865→        <p className="text-[10px] text-[var(--text-sub)] m-0 flex items-center justify-center gap-1.5">
+   866→          <Globe className="w-3 h-3" />
+   867→          Codal Crawler — powered by Web Search Engine
+   868→        </p>
+   869→      </footer>
+   870→    </div>
+   871→  );
+   872→}
+   873→
+   874→// ═══════════════════════════════════════
+   875→// Sub-components
+   876→// ═══════════════════════════════════════
+   877→
+   878→function SortIcon({ field, current, dir }: { field: SortField; current: SortField; dir: SortDir }) {
+   879→  if (current !== field) return <span className="w-3 inline-block" />;
+   880→  return dir === 'asc'
+   881→    ? <ChevronUp className="w-3 h-3 inline-block" />
+   882→    : <ChevronDown className="w-3 h-3 inline-block" />;
+   883→}
+   884→
+   885→function TypeBadge({ type }: { type: string }) {
+   886→  return (
+   887→    <span className="inline-block px-2 py-0.5 rounded text-[10px] font-bold"
+   888→      style={{ background: REPORT_TYPE_COLORS[type] || 'rgba(148,163,184,0.1)', color: REPORT_TYPE_TEXT_COLORS[type] || 'var(--text-sub)' }}>
+   889→      {type}
+   890→    </span>
+   891→  );
+   892→}
+   893→
+   894→function PeriodBadge({ period }: { period: string }) {
+   895→  const isAnnual = period === 'سالانه';
+   896→  return (
+   897→    <span className="inline-block px-2 py-0.5 rounded text-[10px] font-bold"
+   898→      style={{ background: isAnnual ? 'rgba(251,191,36,0.12)' : 'rgba(148,163,184,0.08)', color: isAnnual ? 'var(--c-yellow)' : 'var(--text-sub)' }}>
+   899→      {period}
+   900→    </span>
+   901→  );
+   902→}
+   903→
+   904→function DetailItem({ label, value }: { label: string; value: string }) {
+   905→  return (
+   906→    <div>
+   907→      <div className="text-[10px] text-[var(--text-sub)]">{label}</div>
+   908→      <div className="text-xs text-white mt-0.5">{value || '—'}</div>
+   909→    </div>
+   910→  );
+   911→}
+   912→
+   913→function FilterBtn({ children, active, onClick, activeBg, activeColor }: {
+   914→  children: React.ReactNode; active: boolean; onClick: () => void;
+   915→  activeBg?: string; activeColor?: string;
+   916→}) {
+   917→  return (
+   918→    <button
+   919→      onClick={onClick}
+   920→      className="px-2 py-1 rounded text-[10px] font-bold transition-colors"
+   921→      style={active
+   922→        ? { background: activeBg || 'rgba(56,189,248,0.2)', color: activeColor || 'var(--c-blue)' }
+   923→        : { color: 'var(--text-sub)' }}
+   924→    >
+   925→      {children}
+   926→    </button>
+   927→  );
+   928→}
+   929→
+   930→function FilterGroup<T extends string>({ label, value, onChange, options }: {
+   931→  label: string; value: T; onChange: (v: T) => void;
+   932→  options: { v: T; l: string }[];
+   933→}) {
+   934→  return (
+   935→    <div className="flex items-center gap-1.5">
+   936→      <span className="text-[10px] text-[var(--text-sub)]">{label}</span>
+   937→      {options.map(o => (
+   938→        <FilterBtn key={o.v} active={value === o.v} onClick={() => onChange(o.v)}>{o.l}</FilterBtn>
+   939→      ))}
+   940→    </div>
+   941→  );
+   942→}

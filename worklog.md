@@ -317,3 +317,28 @@ Stage Summary:
 - Response time improved from 90s to 31ms
 - No fake data anywhere in the system
 - When daily quota resets, system will crawl with exactly 1 ZAI call per symbol
+
+---
+Task ID: 1
+Agent: Main Agent
+Task: Investigate all network paths from sandbox to codal.ir and implement independent proxy solution
+
+Work Log:
+- Tested 15+ network paths: curl, Python urllib, Node fetch, various CORS proxies, Google Translate proxy, archive.org
+- Confirmed: Iranian sites (codal.ir, tsetmc.com) blocked at Kata container hypervisor firewall level
+- Confirmed: DNS resolution works (codal.ir = 185.117.205.17) but IP-level connections blocked
+- Confirmed: ZAI SDK works but daily quota exhausted (0 remaining)
+- Found correct ZAI auth format: function_name (not function), X-Z-AI-From: Z header
+- Added ProxyConfig model to Prisma schema (proxyUrl, isActive, label, testedAt, testOk)
+- Created /api/proxy route (GET/POST/DELETE) for proxy configuration management
+- Created /api/proxy/test route (POST) for testing proxy connectivity to codal.ir
+- Rewrote /api/crawl/reports route with proxy-first strategy: Proxy → Direct → ZAI SDK
+- Updated CrawlerPage.tsx with proxy settings modal, status indicator, Cloudflare Worker code template
+- Footer updated to "Codal Crawler — Independent Web Scraper"
+
+Stage Summary:
+- System is now architecturally independent: proxy-first strategy with ZAI SDK as fallback only
+- User can deploy a free Cloudflare Worker (~10 lines) and configure it via the Settings UI
+- DB cache persists all fetched data across restarts
+- All API endpoints working (confirmed 200 in dev.log)
+- Zero lint errors

@@ -38,9 +38,20 @@ model CodalCache {
   reportsJson String   // JSON array of reports
   totalRaw    Int      @default(0)
   totalFinal  Int      @default(0)
-  crawlMethod String   @default("") // page_reader | web_search | direct
+  crawlMethod String   @default("") // proxy | page_reader | web_search | direct
   fetchedAt   DateTime @default(now())
 
   @@unique([symbol])
   @@index([symbol])
+}
+
+model ProxyConfig {
+  id        String   @id @default(cuid())
+  proxyUrl  String   @unique   // e.g. https://my-worker.example.workers.dev/?url=
+  isActive  Boolean  @default(true)
+  label     String   @default("") // e.g. "Cloudflare Worker"
+  testedAt  DateTime?
+  testOk    Boolean?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
 }

@@ -92,7 +92,52 @@ function parseAndFilter(xmlText: string, symbol: string): { reports: CrawlReport
   return { reports, companyName, totalRaw: letters.length };
 }
 
-// ── ZAI Config ──
+// ═══════════════════════════════════════════════════════════════
+// PROXY FETCH — Independent crawling through user's proxy
+// ═══════════════════════════════════════════════════════════════
+async function fetchViaProxy(proxyBaseUrl: string, targetUrl: string): Promise<{ ok: boolean; data: string | null; error?: string }> {
+  try {
+    // Build proxied URL
+    let fetchUrl: string;
+    if (proxyBaseUrl.includes('?url=') || proxyBaseUrl.includes('&url=')) {
+      const base = proxyBaseUrl.split('?')[0];
+      fetchUrl = `${base}?url=${encodeURIComponent(targetUrl)}`;
+    } else {
+      const sep = proxyBaseUrl.includes('?') ? '&' : '?';
+      fetchUrl = `${proxyBaseUrl}${sep}url=${encodeURIComponent(targetUrl)}`;
+    }
+
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 15000);
+
+    const response = await fetch(fetchUrl, { signal: controller.signal });
+    clearTimeout(timeout);
+
+    if (!response.ok) {
+      return { ok: false, data: null, error: `HTTP ${response.status}` };
+    }
+
+    const text = await response.text();
+    if (text.length < 50) {
+      return { ok: false, data: null, error: `پاسخ کوتاه (${text.length} کاراکتر)` };
+    }
+
+    return { ok: true, data: text };
+  } catch (err: any) {
+    return { ok: false, data: null, error: err.message || 'نامشخص' };
+  }
+}
+
+async function getActiveProxy(): Promise<string | null> {
+  try {
+    const config = await db.proxyConfig.findFirst({ where: { isActive: true } });
+    return config?.proxyUrl || null;
+  } catch {
+    return null;
+  }
+}
+
+// ── ZAI Config (fallback only) ──
 let zaiConfig: any = null;
 
 async function getZaiConfig() {
@@ -117,7 +162,6 @@ async function getZaiConfig() {
   return null;
 }
 
-// ── Direct ZAI call with header capture ──
 async function zaiDirect(functionName: string, args: Record<string, any>) {
   const config = await getZaiConfig();
   if (!config) {
@@ -127,7 +171,7 @@ async function zaiDirect(functionName: string, args: Record<string, any>) {
       const result = await zai.functions.invoke(functionName, args);
       return { data: result, rateLimit: null, status: 200 };
     } catch (err: any) {
-      return { data: null, rateLimit: null, status: parseInt(err?.message?.match(/status (\d+)/)?.[1] || '500') };
+      return { data: null, rateLimit: null, status: 500 };
     }
   }
 
@@ -212,106 +256,50 @@ export async function GET(request: NextRequest) {
     const cached = await getDbCache(sym);
     if (cached) {
       log('cache', `${cached.reports?.length || 0} گزارش از کش بارگذاری شد ✓`, 'success');
-      log('done', `✓ داده‌های مستقل — ${cached.reports?.length} گزارش`, 'success');
+      log('done', `✓ داده‌های مستقل از کش — ${cached.reports?.length} گزارش`, 'success');
       return NextResponse.json({ ...cached, logs, duration: Date.now() - t0, fromCache: true });
     }
     log('cache', 'کش یافت نشد — شروع کرال', 'info');
   } else {
-    log('cache', 'کش نادیده گرفته شد', 'info');
+    log('cache', 'کش نادیده گرفته شد (nocache)', 'info');
   }
 
-  log('init', `کرال مستقل: ${sym}`);
+  log('init', `کرال: ${sym}`);
 
-  // ── 2. Single ZAI page_reader call ──
-  log('zai', 'فراخوانی Codal API از طریق page_reader...', 'info');
-  const { data: pageData, rateLimit, status: zaiStatus } = await zaiDirect('page_reader', { url: codalApiUrl(sym) });
+  // ══════════════════════════════════════════
+  // STRATEGY 1: Custom Proxy (INDEPENDENT)
+  // ══════════════════════════════════════════
+  const proxyUrl = await getActiveProxy();
+  if (proxyUrl) {
+    log('proxy', `پروکسی مستقل فعال: ${proxyUrl.substring(0, 50)}...`, 'info');
+    const { ok, data, error: proxyError } = await fetchViaProxy(proxyUrl, codalApiUrl(sym));
 
-  if (rateLimit) {
-    log('quota', `سهمیه: روزانه ${rateLimit.dailyRemaining}/${rateLimit.dailyLimit} | ۱۰ دقیقه‌ای ${rateLimit.min10Remaining}`,
-      rateLimit.isDailyExhausted ? 'error' : 'info');
-  }
-
-  // Daily exhausted → immediate return
-  if (rateLimit?.isDailyExhausted) {
-    log('zai', 'سهمیه روزانه تمام شده', 'error');
-    log('done', 'سهمیه روزانه صفر — منتظر ریست', 'error');
-    return NextResponse.json({
-      symbol: sym, companyName: sym, reports: [] as CrawlReport[], logs,
-      totalRaw: 0, totalFinal: 0, duration: Date.now() - t0, fromCache: false,
-      crawlFailed: true, retryAfter: 3600,
-      quotaInfo: { dailyRemaining: rateLimit.dailyRemaining, dailyLimit: rateLimit.dailyLimit, min10Remaining: rateLimit.min10Remaining, isDailyExhausted: true, isMin10Exhausted: false },
-      message: 'سهمیه روزانه API تمام شده. پس از ریست سهمیه، سیستم به‌صورت خودکار داده‌های جدید را استخراج می‌کند.',
-    }, { status: 503 });
-  }
-
-  // 10-min exhausted → short retry
-  if (rateLimit?.isMin10Exhausted) {
-    log('zai', 'محدودیت ۱۰ دقیقه‌ای', 'error');
-    return NextResponse.json({
-      symbol: sym, companyName: sym, reports: [] as CrawlReport[], logs,
-      totalRaw: 0, totalFinal: 0, duration: Date.now() - t0, fromCache: false,
-      crawlFailed: true, retryAfter: 60,
-      quotaInfo: { min10Remaining: 0, dailyRemaining: rateLimit.dailyRemaining, dailyLimit: rateLimit.dailyLimit, isMin10Exhausted: true, isDailyExhausted: false },
-      message: 'محدودیت ۱۰ دقیقه‌ای. لطفاً ۶۰ ثانیه دیگر تلاش کنید.',
-    }, { status: 503 });
-  }
-
-  // Parse result
-  if (zaiStatus === 200 && pageData) {
-    const html = pageData?.data?.html || pageData?.html || '';
-    if (html) {
-      const parsed = parseAndFilter(html, sym);
-      log('parse', `${parsed.totalRaw} نتیجه خام | ${parsed.reports.length} گزارش`, parsed.reports.length > 0 ? 'success' : 'warn');
+    if (ok && data) {
+      const parsed = parseAndFilter(data, sym);
+      log('parse', `پروکسی: ${parsed.totalRaw} نتیجه خام | ${parsed.reports.length} گزارش`, parsed.reports.length > 0 ? 'success' : 'warn');
 
       if (parsed.reports.length > 0) {
-        await setDbCache(sym, parsed.companyName, parsed.reports, parsed.totalRaw, 'page_reader');
-        log('done', `✓ ${parsed.reports.length} گزارش واقعی از کدال`, 'success');
+        await setDbCache(sym, parsed.companyName, parsed.reports, parsed.totalRaw, 'proxy');
+        log('done', `✓ ${parsed.reports.length} گزارش واقعی از کدال (مستقل)`, 'success');
         return NextResponse.json({
           symbol: sym, companyName: parsed.companyName, reports: parsed.reports, logs,
           totalRaw: parsed.totalRaw, totalFinal: parsed.reports.length,
-          duration: Date.now() - t0, fromCache: false, crawlMethod: 'page_reader',
+          duration: Date.now() - t0, fromCache: false, crawlMethod: 'proxy',
+          proxyConfigured: true,
         });
       }
+      log('proxy', `پروکسی پاسخ داد ولی گزارشی یافت نشد: ${proxyError}`, 'warn');
+    } else {
+      log('proxy', `خطای پروکسی: ${proxyError}`, 'error');
     }
+  } else {
+    log('proxy', 'پروکسی تنظیم نشده — استفاده از روش‌های جایگزین', 'warn');
   }
 
-  // ── 3. Web search fallback ──
-  log('search', 'تلاش جستجو...', 'info');
-  const sr = await zaiDirect('web_search', { query: `site:codal.ir ${sym} گزارش مالی LetterType=6`, num: 20 });
-
-  if (sr.status === 200 && sr.data) {
-    const items = sr.data?.data?.results || sr.data?.data?.items || sr.data?.results || [];
-    if (Array.isArray(items) && items.length > 0) {
-      const allReports: CrawlReport[] = [];
-      for (const item of items) {
-        const url = item.url || item.link || '';
-        const title = item.title || '';
-        const snippet = item.snippet || item.description || '';
-        if (!url.includes('codal.ir')) continue;
-        const cls = classify(title || snippet);
-        allReports.push({
-          title: title || snippet || 'گزارش کدال', url, excelUrl: null,
-          letterCode: '', tracingNo: '', date: item.date || item.publishedDate || '',
-          symbol: sym, companyName: sym,
-          reportType: cls.reportType, periodType: cls.periodType,
-          isAudited: cls.isAudited, isConsolidated: cls.isConsolidated,
-        });
-      }
-      if (allReports.length > 0) {
-        allReports.sort((a, b) => a.isAudited !== b.isAudited ? (a.isAudited ? -1 : 1) : (b.date || '').localeCompare(a.date || ''));
-        await setDbCache(sym, sym, allReports, items.length, 'web_search');
-        log('done', `✓ ${allReports.length} گزارش از جستجو`, 'success');
-        return NextResponse.json({
-          symbol: sym, companyName: sym, reports: allReports, logs,
-          totalRaw: items.length, totalFinal: allReports.length,
-          duration: Date.now() - t0, fromCache: false, crawlMethod: 'web_search',
-        });
-      }
-    }
-  }
-
-  // ── 4. Direct fetch ──
-  log('direct', 'تلاش مستقیم...', 'info');
+  // ══════════════════════════════════════════
+  // STRATEGY 2: Direct fetch (might work if network allows)
+  // ══════════════════════════════════════════
+  log('direct', 'تلاش مستقیم به codal.ir...', 'info');
   try {
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 6000);
@@ -323,7 +311,7 @@ export async function GET(request: NextRequest) {
         const parsed = parseAndFilter(xml, sym);
         if (parsed.reports.length > 0) {
           await setDbCache(sym, parsed.companyName, parsed.reports, parsed.totalRaw, 'direct');
-          log('done', `✓ ${parsed.reports.length} گزارش`, 'success');
+          log('done', `✓ ${parsed.reports.length} گزارش (مستقیم)`, 'success');
           return NextResponse.json({
             symbol: sym, companyName: parsed.companyName, reports: parsed.reports, logs,
             totalRaw: parsed.totalRaw, totalFinal: parsed.reports.length,
@@ -332,14 +320,75 @@ export async function GET(request: NextRequest) {
         }
       }
     }
-  } catch { log('direct', 'ناموفق', 'warn'); }
+  } catch { log('direct', 'ناموفق (فایروال)', 'warn'); }
 
-  // ── ALL FAILED ──
+  // ══════════════════════════════════════════
+  // STRATEGY 3: ZAI SDK (fallback)
+  // ══════════════════════════════════════════
+  log('zai', 'فراخوانی Codal API از طریق ZAI page_reader...', 'info');
+  const { data: pageData, rateLimit, status: zaiStatus } = await zaiDirect('page_reader', { url: codalApiUrl(sym) });
+
+  if (rateLimit) {
+    log('quota', `سهمیه ZAI: روزانه ${rateLimit.dailyRemaining}/${rateLimit.dailyLimit} | ۱۰ دقیقه‌ای ${rateLimit.min10Remaining}`,
+      rateLimit.isDailyExhausted ? 'error' : 'info');
+  }
+
+  if (rateLimit?.isDailyExhausted) {
+    log('zai', 'سهمیه روزانه ZAI تمام شده', 'error');
+    log('done', 'تمام روش‌ها ناموفق', 'error');
+    return NextResponse.json({
+      symbol: sym, companyName: sym, reports: [] as CrawlReport[], logs,
+      totalRaw: 0, totalFinal: 0, duration: Date.now() - t0, fromCache: false,
+      crawlFailed: true,
+      proxyConfigured: !!proxyUrl,
+      quotaInfo: { dailyRemaining: rateLimit.dailyRemaining, dailyLimit: rateLimit.dailyLimit, min10Remaining: rateLimit.min10Remaining, isDailyExhausted: true, isMin10Exhausted: false },
+      message: proxyUrl
+        ? 'خطا در اتصال پروکسی و سهمیه ZAI تمام شده. لطفاً پروکسی خود را بررسی کنید.'
+        : 'هیچ پروکسی تنظیم نشده و سهمیه ZAI تمام شده. برای استقلال کامل، یک پروکسی رایگان Cloudflare Worker تنظیم کنید.',
+    }, { status: 503 });
+  }
+
+  if (rateLimit?.isMin10Exhausted) {
+    log('zai', 'محدودیت ۱۰ دقیقه‌ای ZAI', 'error');
+    return NextResponse.json({
+      symbol: sym, companyName: sym, reports: [] as CrawlReport[], logs,
+      totalRaw: 0, totalFinal: 0, duration: Date.now() - t0, fromCache: false,
+      crawlFailed: true, retryAfter: 60,
+      proxyConfigured: !!proxyUrl,
+      quotaInfo: { min10Remaining: 0, dailyRemaining: rateLimit.dailyRemaining, dailyLimit: rateLimit.dailyLimit, isMin10Exhausted: true, isDailyExhausted: false },
+      message: 'محدودیت ۱۰ دقیقه‌ای. لطفاً ۶۰ ثانیه دیگر تلاش کنید.',
+    }, { status: 503 });
+  }
+
+  if (zaiStatus === 200 && pageData) {
+    const html = pageData?.data?.html || pageData?.html || '';
+    if (html) {
+      const parsed = parseAndFilter(html, sym);
+      log('parse', `ZAI: ${parsed.totalRaw} نتیجه خام | ${parsed.reports.length} گزارش`, parsed.reports.length > 0 ? 'success' : 'warn');
+
+      if (parsed.reports.length > 0) {
+        await setDbCache(sym, parsed.companyName, parsed.reports, parsed.totalRaw, 'page_reader');
+        log('done', `✓ ${parsed.reports.length} گزارش واقعی از کدال (ZAI)`, 'success');
+        return NextResponse.json({
+          symbol: sym, companyName: parsed.companyName, reports: parsed.reports, logs,
+          totalRaw: parsed.totalRaw, totalFinal: parsed.reports.length,
+          duration: Date.now() - t0, fromCache: false, crawlMethod: 'page_reader',
+        });
+      }
+    }
+  }
+
+  // ══════════════════════════════════════════
+  // ALL FAILED
+  // ══════════════════════════════════════════
   log('done', 'تمام روش‌ها ناموفق', 'error');
   return NextResponse.json({
     symbol: sym, companyName: sym, reports: [] as CrawlReport[], logs,
     totalRaw: 0, totalFinal: 0, duration: Date.now() - t0, fromCache: false,
     crawlFailed: true, retryAfter: 120,
-    message: 'خطا در دریافت اطلاعات. سیستم تلاش مجدد خواهد کرد.',
+    proxyConfigured: !!proxyUrl,
+    message: proxyUrl
+      ? 'خطا در دریافت اطلاعات از طریق پروکسی. آدرس پروکسی را بررسی کنید.'
+      : 'برای استقلال کامل از سرویس‌های خارجی، یک پروکسی رایگان Cloudflare Worker تنظیم کنید.',
   }, { status: 503 });
 }
