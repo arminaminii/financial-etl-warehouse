@@ -4,7 +4,6 @@ import { useState, useCallback, useRef, useEffect } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { Skeleton } from '@/components/ui/skeleton';
 import { StockSymbol } from '@/lib/popular-symbols';
 import {
   Search,
@@ -26,7 +25,7 @@ import {
   AlertCircle,
   FileText,
 } from 'lucide-react';
-import { FinancialData, DashboardTab, DASHBOARD_TABS, AnnualData, YearlyData, ProductSegment } from '@/lib/financial-types';
+import { FinancialData, DashboardTab, DASHBOARD_TABS } from '@/lib/financial-types';
 import CommandCenter from '@/components/financial/dashboards/CommandCenter';
 import PnLWaterfall from '@/components/financial/dashboards/PnLWaterfall';
 import WorkingCapital from '@/components/financial/dashboards/WorkingCapital';
@@ -37,21 +36,14 @@ import RiskHealth from '@/components/financial/dashboards/RiskHealth';
 import ValuationBridge from '@/components/financial/dashboards/ValuationBridge';
 import RevenueSankey from '@/components/financial/dashboards/RevenueSankey';
 import CodalInfoBar from '@/components/financial/CodalInfoBar';
-import CrawlerView from '@/components/financial/CrawlerView';
+import CrawlerPage from '@/components/financial/CrawlerPage';
 
 const ICON_MAP: Record<string, React.ElementType> = {
-  LayoutGrid,
-  TrendingUp,
-  Coins,
-  Package,
-  Landmark,
-  GitBranch,
-  HeartPulse,
-  Wallet,
-  Workflow,
+  LayoutGrid, TrendingUp, Coins, Package, Landmark, GitBranch, HeartPulse, Wallet, Workflow,
 };
 
 type PipelineStep = 'idle' | 'searching' | 'extracting' | 'calculating' | 'done' | 'error';
+type PageView = 'home' | 'crawler';
 
 const PIPELINE_LABELS: Record<PipelineStep, string> = {
   idle: '',
@@ -62,14 +54,15 @@ const PIPELINE_LABELS: Record<PipelineStep, string> = {
   error: 'خطا',
 };
 
-type ViewMode = 'dashboard' | 'crawler';
-
 export default function Home() {
+  // ── Page routing ──
+  const [pageView, setPageView] = useState<PageView>('home');
+
+  // ── Dashboard state ──
   const [searchQuery, setSearchQuery] = useState('');
   const [loading, setLoading] = useState(false);
   const [pipelineStep, setPipelineStep] = useState<PipelineStep>('idle');
   const [activeTab, setActiveTab] = useState<DashboardTab>('command-center');
-  const [viewMode, setViewMode] = useState<ViewMode>('dashboard');
   const [financialData, setFinancialData] = useState<FinancialData | null>(null);
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -88,23 +81,14 @@ export default function Home() {
 
     try {
       const response = await fetch(`/api/codal?symbol=${encodeURIComponent(q)}`);
-
-      if (!response.ok) {
-        throw new Error('خطا در دریافت اطلاعات از سرور');
-      }
+      if (!response.ok) throw new Error('خطا در دریافت اطلاعات از سرور');
 
       setPipelineStep('extracting');
       const json = await response.json();
-
-      // Handle API-level errors
-      if (json.error) {
-        throw new Error(json.message || 'خطا در دریافت داده');
-      }
+      if (json.error) throw new Error(json.message || 'خطا در دریافت داده');
 
       const data: FinancialData = json;
-
       setPipelineStep('calculating');
-      // Brief delay for UI feedback
       await new Promise(r => setTimeout(r, 300));
 
       setPipelineStep('done');
@@ -116,10 +100,16 @@ export default function Home() {
       setPipelineStep('error');
     } finally {
       setLoading(false);
-      // Reset pipeline step after a delay
       setTimeout(() => setPipelineStep('idle'), 2000);
     }
   }, [searchQuery]);
+
+  // ── Crawler → Dashboard shortcut (after handleSearch is defined) ──
+  const handleCrawlerGoToDashboard = useCallback((symbol: string) => {
+    setPageView('home');
+    setSearchQuery(symbol);
+    handleSearch(symbol);
+  }, [handleSearch]);
 
   const handleChangeSymbol = () => {
     setFinancialData(null);
@@ -129,7 +119,6 @@ export default function Home() {
     setShowSuggestions(false);
   };
 
-  // Autocomplete
   const fetchSuggestions = useCallback(async (q: string) => {
     if (q.length < 1) { setSuggestions([]); setShowSuggestions(false); return; }
     try {
@@ -170,7 +159,21 @@ export default function Home() {
     return () => document.removeEventListener('click', handler);
   }, []);
 
-  // Search Screen
+  // ────────────────────────────────────────────
+  // RENDER: Crawler page (separate full-page view)
+  // ────────────────────────────────────────────
+  if (pageView === 'crawler') {
+    return (
+      <CrawlerPage
+        onBack={() => setPageView('home')}
+        onGoToDashboard={handleCrawlerGoToDashboard}
+      />
+    );
+  }
+
+  // ────────────────────────────────────────────
+  // RENDER: Search screen (no data yet)
+  // ────────────────────────────────────────────
   if (!financialData) {
     return (
       <div className="min-h-screen flex items-center justify-center p-4">
@@ -180,7 +183,7 @@ export default function Home() {
           transition={{ duration: 0.5 }}
           className="w-full max-w-md"
         >
-          {/* Logo / Title */}
+          {/* Logo */}
           <div className="text-center mb-8">
             <div className="inline-flex items-center justify-center w-20 h-20 rounded-2xl mb-4" style={{ background: 'rgba(56,189,248,0.1)', border: '1px solid rgba(56,189,248,0.2)' }}>
               <svg className="w-10 h-10" style={{ color: 'var(--c-blue)' }} fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.5}>
@@ -232,7 +235,7 @@ export default function Home() {
                 </Button>
               </div>
 
-              {/* Autocomplete Dropdown */}
+              {/* Autocomplete */}
               <AnimatePresence>
                 {showSuggestions && suggestions.length > 0 && !loading && (
                   <motion.div
@@ -283,8 +286,6 @@ export default function Home() {
                   </svg>
                   <span style={{ color: 'var(--c-blue)' }}>{PIPELINE_LABELS[pipelineStep]}</span>
                 </div>
-
-                {/* Step indicators */}
                 <div className="flex flex-col gap-2">
                   {[
                     { step: 'searching' as PipelineStep, label: 'جستجو در کدال', icon: Database },
@@ -325,17 +326,10 @@ export default function Home() {
                 {['فولاد', 'خودرو', 'فخوز', 'خگستر', 'شبندر', 'وترام'].map((sym) => (
                   <button
                     key={sym}
-                    onClick={() => {
-                      setSearchQuery(sym);
-                      handleSearch(sym);
-                    }}
+                    onClick={() => { setSearchQuery(sym); handleSearch(sym); }}
                     disabled={loading}
                     className="px-3 py-1.5 rounded-md text-xs font-bold transition-all hover:scale-105 disabled:opacity-50 disabled:hover:scale-100"
-                    style={{
-                      background: 'rgba(56,189,248,0.1)',
-                      color: 'var(--c-blue)',
-                      border: '1px solid rgba(56,189,248,0.2)',
-                    }}
+                    style={{ background: 'rgba(56,189,248,0.1)', color: 'var(--c-blue)', border: '1px solid rgba(56,189,248,0.2)' }}
                   >
                     {sym}
                   </button>
@@ -344,7 +338,26 @@ export default function Home() {
             </div>
           </div>
 
-          {/* Footer Note */}
+          {/* ── Link to Crawler Page ── */}
+          <button
+            onClick={() => setPageView('crawler')}
+            className="mt-4 w-full p-4 rounded-xl flex items-center justify-between gap-3 transition-all hover:scale-[1.01] group"
+            style={{ background: 'var(--bg-card)', border: '1px solid var(--border-fin)' }}
+          >
+            <div className="flex items-center gap-3">
+              <div className="w-9 h-9 rounded-lg flex items-center justify-center" style={{ background: 'rgba(52,211,153,0.1)' }}>
+                <FileText className="w-4.5 h-4.5" style={{ color: 'var(--c-green)' }} />
+              </div>
+              <div className="text-right">
+                <div className="text-sm font-bold text-white">استخراج گزارشات کدال</div>
+                <div className="text-[11px] text-[var(--text-sub)]">لیست تمام گزارش‌ها با لینک مستقیم</div>
+              </div>
+            </div>
+            <svg className="w-4 h-4 text-[var(--text-sub)] group-hover:translate-x-[-4px] transition-transform" style={{ transform: 'scaleX(-1)' }} fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+              <path strokeLinecap="round" strokeLinejoin="round" d="M13.5 4.5L21 12m0 0l-7.5 7.5M21 12H3" />
+            </svg>
+          </button>
+
           <p className="text-center text-xs text-[var(--text-sub)] mt-6">
             داده‌ها از سامانه کدال و منابع مالی معتبر استخراج می‌شوند
           </p>
@@ -353,32 +366,24 @@ export default function Home() {
     );
   }
 
-  // Dashboard Layout
-  const renderDashboard = () => {
-    const { current, periods, products, codalMeta } = financialData;
-    const commonProps = { data: current, periods };
+  // ════════════════════════════════════════════
+  // DASHBOARD LAYOUT (data loaded)
+  // ════════════════════════════════════════════
 
+  const renderDashboard = () => {
+    const { current, periods, products } = financialData;
+    const commonProps = { data: current, periods };
     switch (activeTab) {
-      case 'command-center':
-        return <CommandCenter {...commonProps} products={products} />;
-      case 'pnl':
-        return <PnLWaterfall {...commonProps} />;
-      case 'working-capital':
-        return <WorkingCapital {...commonProps} />;
-      case 'cost-structure':
-        return <CostStructure {...commonProps} />;
-      case 'financial-engineering':
-        return <FinancialEngineering {...commonProps} />;
-      case 'dupont':
-        return <DupontModel {...commonProps} />;
-      case 'risk-health':
-        return <RiskHealth {...commonProps} />;
-      case 'valuation':
-        return <ValuationBridge {...commonProps} />;
-      case 'sankey':
-        return <RevenueSankey {...commonProps} products={products} />;
-      default:
-        return null;
+      case 'command-center': return <CommandCenter {...commonProps} products={products} />;
+      case 'pnl': return <PnLWaterfall {...commonProps} />;
+      case 'working-capital': return <WorkingCapital {...commonProps} />;
+      case 'cost-structure': return <CostStructure {...commonProps} />;
+      case 'financial-engineering': return <FinancialEngineering {...commonProps} />;
+      case 'dupont': return <DupontModel {...commonProps} />;
+      case 'risk-health': return <RiskHealth {...commonProps} />;
+      case 'valuation': return <ValuationBridge {...commonProps} />;
+      case 'sankey': return <RevenueSankey {...commonProps} products={products} />;
+      default: return null;
     }
   };
 
@@ -387,63 +392,39 @@ export default function Home() {
 
   return (
     <div className="min-h-screen flex">
-      {/* Mobile Overlay */}
       {sidebarOpen && (
-        <div
-          className="fixed inset-0 bg-black/50 z-40 md:hidden"
-          onClick={() => setSidebarOpen(false)}
-        />
+        <div className="fixed inset-0 bg-black/50 z-40 md:hidden" onClick={() => setSidebarOpen(false)} />
       )}
 
-      {/* Sidebar — hidden in crawler mode on mobile, always visible on desktop */}
       <aside
-        className={`fixed right-0 top-0 h-full z-50 w-[240px] overflow-y-auto transition-transform duration-300 ${
-          viewMode === 'crawler' ? 'md:translate-x-0 translate-x-full' : 'md:translate-x-0'
-        } ${sidebarOpen ? 'translate-x-0' : 'translate-x-full'}`}
+        className={`fixed right-0 top-0 h-full z-50 w-[240px] overflow-y-auto transition-transform duration-300 md:translate-x-0 ${
+          sidebarOpen ? 'translate-x-0' : 'translate-x-full'
+        }`}
         style={{ background: 'var(--bg-sidebar)', borderLeft: '1px solid var(--border-fin)' }}
       >
         <div className="p-4">
-          {/* Company Header */}
           <div className="text-center mb-4 pb-3 border-b border-[var(--border-fin)]">
-            <div className="text-lg font-black text-white tracking-wide">
-              {financialData.symbol}
-            </div>
+            <div className="text-lg font-black text-white tracking-wide">{financialData.symbol}</div>
             {financialData.companyName && financialData.companyName !== financialData.symbol && (
               <div className="text-xs text-[var(--text-sub)] mt-1">{financialData.companyName}</div>
             )}
-            <div className="text-xs mt-1" style={{ color: 'var(--c-blue)' }}>
-              Financial Terminal
-            </div>
+            <div className="text-xs mt-1" style={{ color: 'var(--c-blue)' }}>Financial Terminal</div>
           </div>
 
-          {/* Operational Dashboards */}
           <div className="mb-4">
-            <div className="text-xs text-[var(--text-sub)] font-bold mb-2 px-2">
-              داشبوردهای عملیاتی
-            </div>
+            <div className="text-xs text-[var(--text-sub)] font-bold mb-2 px-2">داشبوردهای عملیاتی</div>
             {operationalTabs.map((tab) => {
               const Icon = ICON_MAP[tab.icon];
               return (
                 <button
                   key={tab.id}
-                  onClick={() => {
-                    setActiveTab(tab.id);
-                    setSidebarOpen(false);
-                  }}
+                  onClick={() => { setActiveTab(tab.id); setSidebarOpen(false); }}
                   className={`w-full px-3 py-2.5 mb-1 rounded-md text-right text-sm flex items-center gap-2 transition-colors ${
-                    activeTab === tab.id
-                      ? 'font-bold'
-                      : 'text-[var(--text-sub)] hover:bg-white/5 hover:text-white'
+                    activeTab === tab.id ? 'font-bold' : 'text-[var(--text-sub)] hover:bg-white/5 hover:text-white'
                   }`}
-                  style={
-                    activeTab === tab.id
-                      ? {
-                          background: 'rgba(56,189,248,0.15)',
-                          color: 'var(--c-blue)',
-                          borderRight: '3px solid var(--c-blue)',
-                        }
-                      : { borderRight: '3px solid transparent' }
-                  }
+                  style={activeTab === tab.id
+                    ? { background: 'rgba(56,189,248,0.15)', color: 'var(--c-blue)', borderRight: '3px solid var(--c-blue)' }
+                    : { borderRight: '3px solid transparent' }}
                 >
                   {Icon && <Icon className="w-4 h-4 flex-shrink-0" />}
                   <span>{tab.label}</span>
@@ -452,34 +433,20 @@ export default function Home() {
             })}
           </div>
 
-          {/* Strategy Dashboards */}
           <div className="mb-4">
-            <div className="text-xs text-[var(--text-sub)] font-bold mb-2 px-2">
-              مهندسی و استراتژی
-            </div>
+            <div className="text-xs text-[var(--text-sub)] font-bold mb-2 px-2">مهندسی و استراتژی</div>
             {strategyTabs.map((tab) => {
               const Icon = ICON_MAP[tab.icon];
               return (
                 <button
                   key={tab.id}
-                  onClick={() => {
-                    setActiveTab(tab.id);
-                    setSidebarOpen(false);
-                  }}
+                  onClick={() => { setActiveTab(tab.id); setSidebarOpen(false); }}
                   className={`w-full px-3 py-2.5 mb-1 rounded-md text-right text-sm flex items-center gap-2 transition-colors ${
-                    activeTab === tab.id
-                      ? 'font-bold'
-                      : 'text-[var(--text-sub)] hover:bg-white/5 hover:text-white'
+                    activeTab === tab.id ? 'font-bold' : 'text-[var(--text-sub)] hover:bg-white/5 hover:text-white'
                   }`}
-                  style={
-                    activeTab === tab.id
-                      ? {
-                          background: 'rgba(56,189,248,0.15)',
-                          color: 'var(--c-blue)',
-                          borderRight: '3px solid var(--c-blue)',
-                        }
-                      : { borderRight: '3px solid transparent' }
-                  }
+                  style={activeTab === tab.id
+                    ? { background: 'rgba(56,189,248,0.15)', color: 'var(--c-blue)', borderRight: '3px solid var(--c-blue)' }
+                    : { borderRight: '3px solid transparent' }}
                 >
                   {Icon && <Icon className="w-4 h-4 flex-shrink-0" />}
                   <span>{tab.label}</span>
@@ -490,24 +457,18 @@ export default function Home() {
         </div>
       </aside>
 
-      {/* Main Content */}
       <main className="flex-1 md:mr-[240px] min-h-screen">
-        {/* Top Header */}
+        {/* Header */}
         <div className="sticky top-0 z-30 px-4 md:px-6 py-3 flex items-center justify-between border-b border-[var(--border-fin)]" style={{ background: 'var(--bg-app)' }}>
           <div className="flex items-center gap-3">
-            {/* Mobile menu toggle */}
-            <button
-              onClick={() => setSidebarOpen(true)}
-              className="md:hidden p-2 rounded-md hover:bg-white/5 transition-colors"
-            >
+            <button onClick={() => setSidebarOpen(true)} className="md:hidden p-2 rounded-md hover:bg-white/5 transition-colors">
               {sidebarOpen ? <X className="w-5 h-5 text-white" /> : <Menu className="w-5 h-5 text-white" />}
             </button>
             <div>
               <h4 className="text-sm font-bold text-white m-0">
                 {financialData.companyName && financialData.companyName !== financialData.symbol
                   ? `${financialData.companyName} — گزارش ${financialData.year}`
-                  : `گزارش جامع تحلیل مالی ${financialData.year}`
-                }
+                  : `گزارش جامع تحلیل مالی ${financialData.year}`}
               </h4>
               <span className="text-xs text-[var(--text-sub)]">
                 داده‌های استخراج‌شده | نماد: {financialData.symbol}
@@ -521,29 +482,6 @@ export default function Home() {
                 {financialData.exchangeRate.toLocaleString('fa-IR')} IRR
               </div>
             </div>
-            {/* View mode toggle */}
-            <div className="flex rounded-md overflow-hidden" style={{ border: '1px solid var(--border-fin)' }}>
-              <button
-                onClick={() => setViewMode('dashboard')}
-                className="px-2.5 py-1.5 text-[10px] font-bold flex items-center gap-1 transition-colors"
-                style={viewMode === 'dashboard'
-                  ? { background: 'rgba(56,189,248,0.15)', color: 'var(--c-blue)' }
-                  : { background: 'transparent', color: 'var(--text-sub)' }}
-              >
-                <LayoutGrid className="w-3 h-3" />
-                <span className="hidden sm:inline">داشبورد</span>
-              </button>
-              <button
-                onClick={() => setViewMode('crawler')}
-                className="px-2.5 py-1.5 text-[10px] font-bold flex items-center gap-1 transition-colors"
-                style={viewMode === 'crawler'
-                  ? { background: 'rgba(56,189,248,0.15)', color: 'var(--c-blue)' }
-                  : { background: 'transparent', color: 'var(--text-sub)' }}
-              >
-                <FileText className="w-3 h-3" />
-                <span className="hidden sm:inline">گزارش‌ها</span>
-              </button>
-            </div>
             <Button
               variant="outline"
               size="sm"
@@ -556,41 +494,21 @@ export default function Home() {
           </div>
         </div>
 
-        {/* Codal Info Bar — only in dashboard mode */}
-        {viewMode === 'dashboard' && (
-          <div className="px-4 md:px-6">
-            <CodalInfoBar meta={financialData.codalMeta} />
-          </div>
-        )}
+        <div className="px-4 md:px-6">
+          <CodalInfoBar meta={financialData.codalMeta} />
+        </div>
 
-        {/* Main Content Area */}
         <div className="px-4 pb-4 md:px-6 md:pb-6">
           <AnimatePresence mode="wait">
-            {viewMode === 'crawler' ? (
-              <motion.div
-                key="crawler"
-                initial={{ opacity: 0, y: 10 }}
-                animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0, y: -10 }}
-                transition={{ duration: 0.2 }}
-              >
-                <CrawlerView
-                  symbol={financialData.symbol}
-                  companyName={financialData.companyName}
-                  onSwitchToDashboard={() => setViewMode('dashboard')}
-                />
-              </motion.div>
-            ) : (
-              <motion.div
-                key={activeTab}
-                initial={{ opacity: 0, y: 10 }}
-                animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0, y: -10 }}
-                transition={{ duration: 0.2 }}
-              >
-                {renderDashboard()}
-              </motion.div>
-            )}
+            <motion.div
+              key={activeTab}
+              initial={{ opacity: 0, y: 10 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -10 }}
+              transition={{ duration: 0.2 }}
+            >
+              {renderDashboard()}
+            </motion.div>
           </AnimatePresence>
         </div>
       </main>
