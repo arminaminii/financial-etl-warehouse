@@ -116,6 +116,9 @@ export default function CrawlerPage({ initialSymbol }: CrawlerPageProps) {
   const [totalFinal, setTotalFinal] = useState(0);
   const [retryCountdown, setRetryCountdown] = useState(0);
   const retryTimerRef = useRef<NodeJS.Timeout | null>(null);
+  const [quotaInfo, setQuotaInfo] = useState<{ dailyRemaining: number; dailyLimit: number; min10Remaining: number; isDailyExhausted: boolean; isMin10Exhausted: boolean } | null>(null);
+  const [cachedAt, setCachedAt] = useState<string | null>(null);
+  const [crawlMethod, setCrawlMethod] = useState<string | null>(null);
 
   // Filters
   const [searchFilter, setSearchFilter] = useState('');
@@ -161,10 +164,15 @@ export default function CrawlerPage({ initialSymbol }: CrawlerPageProps) {
       setLogs(json.logs || []);
       setDuration(json.duration || 0);
 
+      // Quota info
+      if (json.quotaInfo) setQuotaInfo(json.quotaInfo);
+      else setQuotaInfo(null);
+
       if (json.crawlFailed || json.error) {
         setError(json.message || 'خطا در دریافت اطلاعات از کدال');
-        // Use server-provided retryAfter, default to 30s
-        setRetryCountdown(json.retryAfter || 30);
+        // Don't auto-retry for daily quota exhaustion — would waste time
+        const isDailyGone = json.quotaInfo?.isDailyExhausted;
+        setRetryCountdown(isDailyGone ? 0 : (json.retryAfter || 30));
         return;
       }
 
@@ -173,6 +181,8 @@ export default function CrawlerPage({ initialSymbol }: CrawlerPageProps) {
       setTotalRaw(json.totalRaw || 0);
       setTotalFinal(json.totalFinal || 0);
       setActiveSymbol(json.symbol || q);
+      setCrawlMethod(json.crawlMethod || null);
+      setCachedAt(json.cachedAt || (json.fromCache ? new Date().toISOString() : null));
     } catch (err) {
       setError(err instanceof Error ? err.message : 'خطای نامشخص');
       setRetryCountdown(30);
@@ -210,15 +220,20 @@ export default function CrawlerPage({ initialSymbol }: CrawlerPageProps) {
       .then(json => {
         setLogs(json.logs || []);
         setDuration(json.duration || 0);
+        if (json.quotaInfo) setQuotaInfo(json.quotaInfo);
+        else setQuotaInfo(null);
         if (json.crawlFailed || json.error) {
           setError(json.message || 'خطا در دریافت اطلاعات از کدال');
-          setRetryCountdown(json.retryAfter || 30);
+          const isDailyGone = json.quotaInfo?.isDailyExhausted;
+          setRetryCountdown(isDailyGone ? 0 : (json.retryAfter || 30));
           return;
         }
         setReports(json.reports || []);
         setCompanyName(json.companyName || q);
         setTotalRaw(json.totalRaw || 0);
         setTotalFinal(json.totalFinal || 0);
+        setCrawlMethod(json.crawlMethod || null);
+        setCachedAt(json.cachedAt || (json.fromCache ? new Date().toISOString() : null));
       })
       .catch(err => { setError(err.message); setRetryCountdown(30); })
       .finally(() => setCrawling(false));
@@ -465,7 +480,7 @@ export default function CrawlerPage({ initialSymbol }: CrawlerPageProps) {
             )}
           </AnimatePresence>
 
-          {/* ── Error + Auto-retry ── */}
+          {/* ── Error + Auto-retry ── */ }
           {error && (
             <motion.div
               initial={{ opacity: 0, y: 10 }}
@@ -474,17 +489,34 @@ export default function CrawlerPage({ initialSymbol }: CrawlerPageProps) {
               style={{ background: 'var(--bg-card)', border: '1px solid var(--border-fin)' }}
             >
               <div className="flex items-start gap-3 mb-4">
-                <div className="w-10 h-10 rounded-full flex items-center justify-center flex-shrink-0" style={{ background: 'rgba(248,113,113,0.12)' }}>
+                <div className="w-10 h-10 rounded-full flex items-center justify-center flex-shrink-0" style={{ background: quotaInfo?.isDailyExhausted ? 'rgba(251,191,36,0.12)' : 'rgba(248,113,113,0.12)' }}>
                   {retryCountdown > 0 ? (
-                    <span className="font-mono text-sm font-bold" style={{ color: 'var(--c-red)' }}>{retryCountdown}</span>
+                    <span className="font-mono text-sm font-bold" style={{ color: quotaInfo?.isDailyExhausted ? 'var(--c-yellow)' : 'var(--c-red)' }}>{retryCountdown > 60 ? `${Math.ceil(retryCountdown / 60)}m` : retryCountdown}s</span>
                   ) : (
-                    <XCircle className="w-5 h-5" style={{ color: 'var(--c-red)' }} />
+                    <XCircle className="w-5 h-5" style={{ color: quotaInfo?.isDailyExhausted ? 'var(--c-yellow)' : 'var(--c-red)' }} />
                   )}
                 </div>
                 <div className="flex-1 min-w-0">
-                  <p className="text-sm font-bold text-white mb-1">خطا در کرال</p>
+                  <p className="text-sm font-bold text-white mb-1">
+                    {quotaInfo?.isDailyExhausted ? 'سهمیه روزانه تمام شده' : 'خطا در کرال'}
+                  </p>
                   <p className="text-xs text-[var(--text-sub)] leading-relaxed">{error}</p>
-                  {retryCountdown > 0 && (
+                  {quotaInfo?.isDailyExhausted && (
+                    <div className="mt-2 p-2.5 rounded-lg text-xs space-y-1" style={{ background: 'rgba(251,191,36,0.08)', border: '1px solid rgba(251,191,36,0.15)' }}>
+                      <div className="flex items-center justify-between">
+                        <span style={{ color: 'var(--c-yellow)' }}>سهمیه روزانه:</span>
+                        <span className="font-mono" style={{ color: 'var(--c-red)' }}>{quotaInfo.dailyRemaining} / {quotaInfo.dailyLimit}</span>
+                      </div>
+                      <div className="flex items-center justify-between">
+                        <span style={{ color: 'var(--c-yellow)' }}>سهمیه ۱۰ دقیقه‌ای:</span>
+                        <span className="font-mono" style={{ color: 'var(--c-green)' }}>{quotaInfo.min10Remaining} / —</span>
+                      </div>
+                      <p className="pt-1" style={{ color: 'var(--text-sub)', opacity: 0.7 }}>
+                        سهمیه روزانه به‌زودی ریست می‌شود. سیستم به‌صورت خودکار تلاش مجدد خواهد کرد.
+                      </p>
+                    </div>
+                  )}
+                  {retryCountdown > 0 && !quotaInfo?.isDailyExhausted && (
                     <p className="text-xs mt-1.5" style={{ color: 'var(--c-yellow)' }}>
                       تلاش مجدد خودکار در {retryCountdown} ثانیه...
                     </p>
@@ -518,6 +550,16 @@ export default function CrawlerPage({ initialSymbol }: CrawlerPageProps) {
                       <span className="text-lg font-black text-white">{activeSymbol}</span>
                       {companyName !== activeSymbol && companyName && (
                         <span className="text-sm text-[var(--text-sub)]">— {companyName}</span>
+                      )}
+                      {cachedAt && (
+                        <span className="text-[10px] px-1.5 py-0.5 rounded" style={{ background: 'rgba(56,189,248,0.1)', color: 'var(--c-blue)' }}>
+                          کش
+                        </span>
+                      )}
+                      {crawlMethod && !cachedAt && (
+                        <span className="text-[10px] px-1.5 py-0.5 rounded" style={{ background: 'rgba(52,211,153,0.1)', color: 'var(--c-green)' }}>
+                          {crawlMethod}
+                        </span>
                       )}
                     </div>
                     <div className="flex items-center gap-3 mt-0.5">
