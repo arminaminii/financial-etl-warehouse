@@ -114,9 +114,9 @@ export default function CrawlerPage({ initialSymbol }: CrawlerPageProps) {
   const [duration, setDuration] = useState(0);
   const [totalRaw, setTotalRaw] = useState(0);
   const [totalFinal, setTotalFinal] = useState(0);
-  const [dataSource, setDataSource] = useState<string>('');
-  const [directCodalUrl, setDirectCodalUrl] = useState<string>('');
-  const [rateLimited, setRateLimited] = useState(false);
+  const [codalUrl, setCodalUrl] = useState('');
+  const [retryCountdown, setRetryCountdown] = useState(0);
+  const retryTimerRef = useRef<NodeJS.Timeout | null>(null);
 
   // Filters
   const [searchFilter, setSearchFilter] = useState('');
@@ -136,12 +136,13 @@ export default function CrawlerPage({ initialSymbol }: CrawlerPageProps) {
     }
   }, [logs]);
 
-
-
   // ── Crawl function ──
   const doCrawl = useCallback(async (query?: string) => {
     const q = (query || searchQuery).trim();
     if (!q) return;
+
+    if (retryTimerRef.current) { clearInterval(retryTimerRef.current); retryTimerRef.current = null; }
+    setRetryCountdown(0);
 
     setCrawling(true);
     setError(null);
@@ -150,9 +151,7 @@ export default function CrawlerPage({ initialSymbol }: CrawlerPageProps) {
     setTotalRaw(0);
     setTotalFinal(0);
     setDuration(0);
-    setDataSource('');
-    setDirectCodalUrl('');
-    setRateLimited(false);
+    setCodalUrl('');
     setActiveSymbol(q);
     setCompanyName(q);
     setShowTerminal(true);
@@ -163,12 +162,12 @@ export default function CrawlerPage({ initialSymbol }: CrawlerPageProps) {
 
       setLogs(json.logs || []);
       setDuration(json.duration || 0);
-      setDataSource(json.dataSource || '');
-      setRateLimited(!!json.rateLimited);
-      setDirectCodalUrl(json.directCodalUrl || '');
+      setCodalUrl(json.codalUrl || '');
 
-      if (json.error) {
-        setError(json.message);
+      if (json.crawlFailed || json.error) {
+        setError(json.message || 'خطا در کرال');
+        // Start auto-retry countdown: 30s + 10s per attempt
+        setRetryCountdown(30);
         return;
       }
 
@@ -179,12 +178,7 @@ export default function CrawlerPage({ initialSymbol }: CrawlerPageProps) {
       setActiveSymbol(json.symbol || q);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'خطای نامشخص');
-      setLogs(prev => [...prev, {
-        step: 'error',
-        message: err instanceof Error ? err.message : 'Unknown error',
-        status: 'error',
-        timestamp: prev.length > 0 ? prev[prev.length - 1].timestamp + 1000 : 0,
-      }]);
+      setRetryCountdown(30);
     } finally {
       setCrawling(false);
     }
@@ -199,12 +193,16 @@ export default function CrawlerPage({ initialSymbol }: CrawlerPageProps) {
   }, [initialSymbol]);
 
   const refresh = useCallback(() => {
+    if (retryTimerRef.current) { clearInterval(retryTimerRef.current); retryTimerRef.current = null; }
+    setRetryCountdown(0);
     if (activeSymbol) doCrawl(activeSymbol);
   }, [activeSymbol, doCrawl]);
 
   const nocacheRefresh = useCallback(() => {
     if (!activeSymbol) return;
     const q = activeSymbol;
+    if (retryTimerRef.current) { clearInterval(retryTimerRef.current); retryTimerRef.current = null; }
+    setRetryCountdown(0);
     setCrawling(true);
     setError(null);
     setLogs([]);
@@ -215,18 +213,40 @@ export default function CrawlerPage({ initialSymbol }: CrawlerPageProps) {
       .then(json => {
         setLogs(json.logs || []);
         setDuration(json.duration || 0);
-        setDataSource(json.dataSource || '');
-        setRateLimited(!!json.rateLimited);
-        setDirectCodalUrl(json.directCodalUrl || '');
-        if (json.error) { setError(json.message); return; }
+        setCodalUrl(json.codalUrl || '');
+        if (json.crawlFailed || json.error) {
+          setError(json.message || 'خطا در کرال');
+          setRetryCountdown(30);
+          return;
+        }
         setReports(json.reports || []);
         setCompanyName(json.companyName || q);
         setTotalRaw(json.totalRaw || 0);
         setTotalFinal(json.totalFinal || 0);
       })
-      .catch(err => setError(err.message))
+      .catch(err => { setError(err.message); setRetryCountdown(30); })
       .finally(() => setCrawling(false));
   }, [activeSymbol]);
+
+  // Cleanup retry timer on unmount
+  useEffect(() => () => { if (retryTimerRef.current) clearInterval(retryTimerRef.current); }, []);
+
+  // Auto-retry countdown
+  useEffect(() => {
+    if (retryCountdown <= 0 || crawling) return;
+    const timer = setInterval(() => {
+      setRetryCountdown(prev => {
+        if (prev <= 1) {
+          clearInterval(timer);
+          if (activeSymbol && !crawling) doCrawl(activeSymbol);
+          return 0;
+        }
+        return prev - 1;
+      });
+    }, 1000);
+    retryTimerRef.current = timer;
+    return () => clearInterval(timer);
+  }, [retryCountdown, activeSymbol, crawling, doCrawl]);
 
   // ── Filter / sort ──
   const reportTypes = useMemo(() => {
@@ -449,90 +469,57 @@ export default function CrawlerPage({ initialSymbol }: CrawlerPageProps) {
             )}
           </AnimatePresence>
 
-          {/* ── Data source indicator ── */}
-          {dataSource && !crawling && reports.length > 0 && (
-            <motion.div
-              initial={{ opacity: 0, y: 10 }}
-              animate={{ opacity: 1, y: 0 }}
-              className="p-3 rounded-xl flex items-center justify-between gap-3"
-              style={{ background: dataSource === 'sample_data' ? 'rgba(251,191,36,0.08)' : 'rgba(52,211,153,0.08)', border: `1px solid ${dataSource === 'sample_data' ? 'rgba(251,191,36,0.2)' : 'rgba(52,211,153,0.2)'}` }}
-            >
-              <div className="flex items-center gap-2">
-                {dataSource === 'sample_data' ? (
-                  <AlertTriangle className="w-4 h-4 flex-shrink-0" style={{ color: 'var(--c-yellow)' }} />
-                ) : (
-                  <CheckCircle2 className="w-4 h-4 flex-shrink-0" style={{ color: 'var(--c-green)' }} />
-                )}
-                <span className="text-xs" style={{ color: dataSource === 'sample_data' ? 'var(--c-yellow)' : 'var(--c-green)' }}>
-                  {dataSource === 'sample_data'
-                    ? 'داده‌های نمونه — برای پیش‌نمایش ساختار گزارش‌ها. با برداشتن محدودیت سرویس، داده‌های واقعی جایگزین می‌شوند.'
-                    : dataSource === 'zai_page_reader'
-                    ? 'داده‌های واقعی از سامانه کدال (ZAI page_reader)'
-                    : dataSource === 'zai_web_search'
-                    ? 'داده‌های جستجو وب (web_search)'
-                    : dataSource === 'direct_fetch'
-                    ? 'داده‌های واقعی از API مستقیم کدال'
-                    : `منبع: ${dataSource}`}
-                </span>
-              </div>
-              {dataSource === 'sample_data' && (
-                <Button
-                  variant="ghost" size="sm"
-                  onClick={nocacheRefresh}
-                  disabled={crawling}
-                  className="text-xs gap-1 flex-shrink-0"
-                  style={{ color: 'var(--c-yellow)' }}
-                >
-                  <RefreshCw className={`w-3 h-3 ${crawling ? 'animate-spin' : ''}`} />
-                  تلاش مجدد واقعی
-                </Button>
-              )}
-            </motion.div>
-          )}
-
-          {/* ── Error ── */}
+          {/* ── Error + Auto-retry + Codal Link ── */}
           {error && (
             <motion.div
               initial={{ opacity: 0, y: 10 }}
               animate={{ opacity: 1, y: 0 }}
-              className="p-4 rounded-xl flex flex-col sm:flex-row items-start sm:items-center gap-3"
-              style={{ background: 'rgba(248,113,113,0.08)', border: '1px solid rgba(248,113,113,0.2)' }}
-            >
-              <XCircle className="w-5 h-5 flex-shrink-0" style={{ color: 'var(--c-red)' }} />
-              <span className="text-sm flex-1" style={{ color: 'var(--c-red)' }}>{error}</span>
-              <Button
-                variant="ghost" size="sm"
-                onClick={refresh}
-                disabled={crawling}
-                className="text-xs gap-1 flex-shrink-0"
-              >
-                {crawling ? <Loader2 className="w-3 h-3 animate-spin" /> : <RefreshCw className="w-3 h-3" />}
-                تلاش مجدد
-              </Button>
-            </motion.div>
-          )}
-
-          {/* ── Direct Codal URL for unknown symbols ── */}
-          {directCodalUrl && !crawling && reports.length === 0 && !error && (
-            <motion.div
-              initial={{ opacity: 0, y: 10 }}
-              animate={{ opacity: 1, y: 0 }}
-              className="p-6 rounded-xl text-center"
+              className="p-5 rounded-xl"
               style={{ background: 'var(--bg-card)', border: '1px solid var(--border-fin)' }}
             >
-              <Globe className="w-10 h-10 mx-auto mb-3" style={{ color: 'var(--c-green)', opacity: 0.6 }} />
-              <p className="text-sm text-white font-bold mb-1">جستجو مستقیم در کدال</p>
-              <p className="text-xs text-[var(--text-sub)] mb-4">برای مشاهده گزارش‌های این نماد، مستقیماً به سامانه کدال مراجعه کنید</p>
-              <a
-                href={directCodalUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex items-center gap-2 px-5 py-2.5 rounded-lg text-sm font-bold transition-all hover:scale-[1.02]"
-                style={{ background: 'rgba(52,211,153,0.15)', color: 'var(--c-green)', border: '1px solid rgba(52,211,153,0.25)' }}
-              >
-                <ExternalLink className="w-4 h-4" />
-                باز کردن در سامانه کدال
-              </a>
+              <div className="flex items-start gap-3 mb-4">
+                <div className="w-10 h-10 rounded-full flex items-center justify-center flex-shrink-0" style={{ background: 'rgba(248,113,113,0.12)' }}>
+                  {retryCountdown > 0 ? (
+                    <span className="font-mono text-sm font-bold" style={{ color: 'var(--c-red)' }}>{retryCountdown}</span>
+                  ) : (
+                    <XCircle className="w-5 h-5" style={{ color: 'var(--c-red)' }} />
+                  )}
+                </div>
+                <div className="flex-1 min-w-0">
+                  <p className="text-sm font-bold text-white mb-1">کرال ناموفق</p>
+                  <p className="text-xs text-[var(--text-sub)] leading-relaxed">{error}</p>
+                  {retryCountdown > 0 && (
+                    <p className="text-xs mt-1.5" style={{ color: 'var(--c-yellow)' }}>
+                      تلاش مجدد خودکار در {retryCountdown} ثانیه...
+                    </p>
+                  )}
+                </div>
+              </div>
+
+              <div className="flex flex-col sm:flex-row gap-2">
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={refresh}
+                  disabled={crawling || retryCountdown > 0}
+                  className="flex-1 gap-2 border-[var(--border-fin)] text-[var(--text-sub)] hover:text-white"
+                >
+                  {crawling ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <RefreshCw className="w-3.5 h-3.5" />}
+                  تلاش مجدد
+                </Button>
+                {codalUrl && (
+                  <a
+                    href={codalUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="flex-1 flex items-center justify-center gap-2 px-4 py-2 rounded-md text-sm font-bold transition-all hover:scale-[1.01]"
+                    style={{ background: 'rgba(52,211,153,0.15)', color: 'var(--c-green)', border: '1px solid rgba(52,211,153,0.25)' }}
+                  >
+                    <ExternalLink className="w-3.5 h-3.5" />
+                    مشاهده در سامانه کدال
+                  </a>
+                )}
+              </div>
             </motion.div>
           )}
 
@@ -603,8 +590,8 @@ export default function CrawlerPage({ initialSymbol }: CrawlerPageProps) {
             </div>
           )}
 
-          {/* ── No results (no directCodalUrl) ── */}
-          {!crawling && activeSymbol && !error && reports.length === 0 && !directCodalUrl && (
+          {/* ── No results ── */}
+          {!crawling && activeSymbol && !error && reports.length === 0 && (
             <div className="p-8 text-center rounded-xl" style={{ background: 'var(--bg-card)', border: '1px solid var(--border-fin)' }}>
               <FileText className="w-10 h-10 mx-auto mb-3 text-[var(--text-sub)]" />
               <p className="text-sm text-[var(--text-sub)]">گزارشی یافت نشد</p>
