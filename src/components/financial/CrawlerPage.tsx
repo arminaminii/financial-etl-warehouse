@@ -1,6 +1,7 @@
 'use client';
 
-import { useState, useEffect, useCallback, useMemo } from 'react';
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
+import { useRouter } from 'next/navigation';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
   FileText,
@@ -22,7 +23,6 @@ import {
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { Skeleton } from '@/components/ui/input';
 
 interface CodalReport {
   title: string;
@@ -49,8 +49,7 @@ interface TsetmcInfo {
 }
 
 interface CrawlerPageProps {
-  onBack: () => void;
-  onGoToDashboard: (symbol: string) => void;
+  initialSymbol?: string;
 }
 
 type SortField = 'date' | 'title' | 'reportType';
@@ -74,9 +73,12 @@ const REPORT_TYPE_TEXT_COLORS: Record<string, string> = {
   'سایر': 'var(--text-sub)',
 };
 
-export default function CrawlerPage({ onBack, onGoToDashboard }: CrawlerPageProps) {
+export default function CrawlerPage({ initialSymbol }: CrawlerPageProps) {
+  const router = useRouter();
+  const hasAutoSearched = useRef(false);
+
   // --- Search state ---
-  const [searchQuery, setSearchQuery] = useState('');
+  const [searchQuery, setSearchQuery] = useState(initialSymbol || '');
   const [searchLoading, setSearchLoading] = useState(false);
   const [activeSymbol, setActiveSymbol] = useState('');
   const [activeCompanyName, setActiveCompanyName] = useState('');
@@ -96,6 +98,35 @@ export default function CrawlerPage({ onBack, onGoToDashboard }: CrawlerPageProp
   const [sortDir, setSortDir] = useState<SortDir>('desc');
   const [expandedIdx, setExpandedIdx] = useState<number | null>(null);
   const [showFilters, setShowFilters] = useState(false);
+
+  // Auto-search when initialSymbol is provided
+  useEffect(() => {
+    if (initialSymbol && !hasAutoSearched.current) {
+      hasAutoSearched.current = true;
+      setSearchLoading(true);
+      setError(null);
+      (async () => {
+        try {
+          const res = await fetch(`/api/codal/reports?symbol=${encodeURIComponent(initialSymbol)}`);
+          if (!res.ok) throw new Error('خطا در دریافت اطلاعات');
+          const json = await res.json();
+          if (json.error) throw new Error(json.message);
+          setReports(json.reports || []);
+          setTsetmcInfo(json.tsetmcInfo || null);
+          setActiveSymbol(json.symbol || initialSymbol);
+          setActiveCompanyName(json.companyName || initialSymbol);
+        } catch (err) {
+          setError(err instanceof Error ? err.message : 'خطای نامشخص');
+          setReports([]);
+          setTsetmcInfo(null);
+          setActiveSymbol(initialSymbol);
+          setActiveCompanyName(initialSymbol);
+        } finally {
+          setSearchLoading(false);
+        }
+      })();
+    }
+  }, [initialSymbol]);
 
   const doSearch = useCallback(async (query?: string) => {
     const q = (query || searchQuery).trim();
@@ -208,7 +239,7 @@ export default function CrawlerPage({ onBack, onGoToDashboard }: CrawlerPageProp
             <Button
               variant="ghost"
               size="sm"
-              onClick={onBack}
+              onClick={() => router.back()}
               className="gap-1.5 text-xs text-[var(--text-sub)] hover:text-white -ml-2"
             >
               <ArrowRight className="w-4 h-4" />
@@ -225,7 +256,7 @@ export default function CrawlerPage({ onBack, onGoToDashboard }: CrawlerPageProp
             <div className="flex items-center gap-2">
               <Button
                 size="sm"
-                onClick={() => onGoToDashboard(activeSymbol)}
+                onClick={() => router.push('/')}
                 className="gap-1.5 text-xs"
                 style={{ background: 'rgba(56,189,248,0.15)', color: 'var(--c-blue)', border: '1px solid rgba(56,189,248,0.25)' }}
                 variant="outline"

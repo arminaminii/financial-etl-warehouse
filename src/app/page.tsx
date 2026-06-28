@@ -1,7 +1,9 @@
 'use client';
 
 import { useState, useCallback, useRef, useEffect } from 'react';
+import { useRouter } from 'next/navigation';
 import { motion, AnimatePresence } from 'framer-motion';
+
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { StockSymbol } from '@/lib/popular-symbols';
@@ -36,14 +38,12 @@ import RiskHealth from '@/components/financial/dashboards/RiskHealth';
 import ValuationBridge from '@/components/financial/dashboards/ValuationBridge';
 import RevenueSankey from '@/components/financial/dashboards/RevenueSankey';
 import CodalInfoBar from '@/components/financial/CodalInfoBar';
-import CrawlerPage from '@/components/financial/CrawlerPage';
 
 const ICON_MAP: Record<string, React.ElementType> = {
   LayoutGrid, TrendingUp, Coins, Package, Landmark, GitBranch, HeartPulse, Wallet, Workflow,
 };
 
 type PipelineStep = 'idle' | 'searching' | 'extracting' | 'calculating' | 'done' | 'error';
-type PageView = 'home' | 'crawler';
 
 const PIPELINE_LABELS: Record<PipelineStep, string> = {
   idle: '',
@@ -55,8 +55,7 @@ const PIPELINE_LABELS: Record<PipelineStep, string> = {
 };
 
 export default function Home() {
-  // ── Page routing ──
-  const [pageView, setPageView] = useState<PageView>('home');
+  const router = useRouter();
 
   // ── Dashboard state ──
   const [searchQuery, setSearchQuery] = useState('');
@@ -103,13 +102,6 @@ export default function Home() {
       setTimeout(() => setPipelineStep('idle'), 2000);
     }
   }, [searchQuery]);
-
-  // ── Crawler → Dashboard shortcut (after handleSearch is defined) ──
-  const handleCrawlerGoToDashboard = useCallback((symbol: string) => {
-    setPageView('home');
-    setSearchQuery(symbol);
-    handleSearch(symbol);
-  }, [handleSearch]);
 
   const handleChangeSymbol = () => {
     setFinancialData(null);
@@ -158,18 +150,6 @@ export default function Home() {
     document.addEventListener('click', handler);
     return () => document.removeEventListener('click', handler);
   }, []);
-
-  // ────────────────────────────────────────────
-  // RENDER: Crawler page (separate full-page view)
-  // ────────────────────────────────────────────
-  if (pageView === 'crawler') {
-    return (
-      <CrawlerPage
-        onBack={() => setPageView('home')}
-        onGoToDashboard={handleCrawlerGoToDashboard}
-      />
-    );
-  }
 
   // ────────────────────────────────────────────
   // RENDER: Search screen (no data yet)
@@ -340,7 +320,7 @@ export default function Home() {
 
           {/* ── Link to Crawler Page ── */}
           <button
-            onClick={() => setPageView('crawler')}
+            onClick={() => router.push('/crawler')}
             className="mt-4 w-full p-4 rounded-xl flex items-center justify-between gap-3 transition-all hover:scale-[1.01] group"
             style={{ background: 'var(--bg-card)', border: '1px solid var(--border-fin)' }}
           >

@@ -125,3 +125,25 @@ Stage Summary:
 - 5 critical/major bugs fixed
 - Zero placeholders, zero `pass` statements
 - All 4 directives fully implemented
+---
+Task ID: 2
+Agent: Main Agent
+Task: Move CrawlerPage from state-toggle in page.tsx to separate /crawler route
+
+Work Log:
+- Diagnosed issue: CrawlerPage was embedded as a pageView state toggle inside page.tsx, not a separate route
+- Modified CrawlerPage.tsx: replaced onBack/onGoToDashboard props with initialSymbol prop + useRouter for navigation
+- Added auto-search useEffect that triggers API call when initialSymbol is provided via URL params
+- Changed back button to use router.back() and dashboard button to use router.push('/')
+- Created src/app/crawler/page.tsx as a new Next.js route with Suspense + useSearchParams
+- Cleaned up page.tsx: removed PageView type, pageView state, handleCrawlerGoToDashboard, CrawlerPage import
+- Changed "استخراج گزارشات کدال" button onClick from setPageView('crawler') to router.push('/crawler')
+- Added useRouter import and instance to Home component
+
+Stage Summary:
+- CrawlerPage is now a standalone page at /crawler?symbol=XXX
+- Auto-search triggers when symbol is passed via URL query parameter
+- All browser-verified: navigation, back button, dashboard button, search, auto-search
+- API returns 0 reports due to ZAI SDK 429 rate limit (external, temporary) — code flow is correct
+- Files modified: CrawlerPage.tsx, page.tsx
+- Files created: src/app/crawler/page.tsx

@@ -1,0 +1,638 @@
+     1→'use client';
+     2→
+     3→import { useState, useEffect, useCallback, useMemo } from 'react';
+     4→import { motion, AnimatePresence } from 'framer-motion';
+     5→import {
+     6→  FileText,
+     7→  ExternalLink,
+     8→  Download,
+     9→  Filter,
+    10→  ChevronDown,
+    11→  ChevronUp,
+    12→  XCircle,
+    13→  RefreshCw,
+    14→  Building2,
+    15→  Calendar,
+    16→  Shield,
+    17→  Layers,
+    18→  Search,
+    19→  ArrowRight,
+    20→  BarChart3,
+    21→  Loader2,
+    22→} from 'lucide-react';
+    23→import { Button } from '@/components/ui/button';
+    24→import { Input } from '@/components/ui/input';
+    25→import { Skeleton } from '@/components/ui/input';
+    26→
+    27→interface CodalReport {
+    28→  title: string;
+    29→  letterCode: string;
+    30→  date: string;
+    31→  url: string;
+    32→  excelUrl: string;
+    33→  tracingNo: string;
+    34→  symbol: string;
+    35→  companyName: string;
+    36→  isAudited: boolean;
+    37→  isConsolidated: boolean;
+    38→  periodType: string;
+    39→  reportType: string;
+    40→}
+    41→
+    42→interface TsetmcInfo {
+    43→  name: string;
+    44→  symbol: string;
+    45→  listedCapital: number;
+    46→  financialYear: string;
+    47→  isic: string;
+    48→  auditorName: string;
+    49→}
+    50→
+    51→interface CrawlerPageProps {
+    52→  onBack: () => void;
+    53→  onGoToDashboard: (symbol: string) => void;
+    54→}
+    55→
+    56→type SortField = 'date' | 'title' | 'reportType';
+    57→type SortDir = 'asc' | 'desc';
+    58→
+    59→const REPORT_TYPE_COLORS: Record<string, string> = {
+    60→  'صورت\u200cهای مالی': 'rgba(56,189,248,0.15)',
+    61→  'سود و زیان': 'rgba(52,211,153,0.15)',
+    62→  'ترازنامه': 'rgba(251,191,36,0.15)',
+    63→  'جریان وجوه نقد': 'rgba(168,85,247,0.15)',
+    64→  'تغییرات حقوق صاحبان': 'rgba(248,113,113,0.15)',
+    65→  'سایر': 'rgba(148,163,184,0.1)',
+    66→};
+    67→
+    68→const REPORT_TYPE_TEXT_COLORS: Record<string, string> = {
+    69→  'صورت\u200cهای مالی': 'var(--c-blue)',
+    70→  'سود و زیان': 'var(--c-green)',
+    71→  'ترازنامه': 'var(--c-yellow)',
+    72→  'جریان وجوه نقد': '#a855f7',
+    73→  'تغییرات حقوق صاحبان': 'var(--c-red)',
+    74→  'سایر': 'var(--text-sub)',
+    75→};
+    76→
+    77→export default function CrawlerPage({ onBack, onGoToDashboard }: CrawlerPageProps) {
+    78→  // --- Search state ---
+    79→  const [searchQuery, setSearchQuery] = useState('');
+    80→  const [searchLoading, setSearchLoading] = useState(false);
+    81→  const [activeSymbol, setActiveSymbol] = useState('');
+    82→  const [activeCompanyName, setActiveCompanyName] = useState('');
+    83→
+    84→  // --- Data state ---
+    85→  const [reports, setReports] = useState<CodalReport[]>([]);
+    86→  const [tsetmcInfo, setTsetmcInfo] = useState<TsetmcInfo | null>(null);
+    87→  const [loading, setLoading] = useState(false);
+    88→  const [error, setError] = useState<string | null>(null);
+    89→
+    90→  // --- Filter/sort state ---
+    91→  const [searchFilter, setSearchFilter] = useState('');
+    92→  const [auditedFilter, setAuditedFilter] = useState<'all' | 'audited' | 'not-audited'>('all');
+    93→  const [periodFilter, setPeriodFilter] = useState<'all' | 'سالانه' | 'میانی' | 'سایر'>('all');
+    94→  const [typeFilter, setTypeFilter] = useState<string>('all');
+    95→  const [sortField, setSortField] = useState<SortField>('date');
+    96→  const [sortDir, setSortDir] = useState<SortDir>('desc');
+    97→  const [expandedIdx, setExpandedIdx] = useState<number | null>(null);
+    98→  const [showFilters, setShowFilters] = useState(false);
+    99→
+   100→  const doSearch = useCallback(async (query?: string) => {
+   101→    const q = (query || searchQuery).trim();
+   102→    if (!q) return;
+   103→
+   104→    setSearchLoading(true);
+   105→    setError(null);
+   106→
+   107→    try {
+   108→      const res = await fetch(`/api/codal/reports?symbol=${encodeURIComponent(q)}`);
+   109→      if (!res.ok) throw new Error('خطا در دریافت اطلاعات');
+   110→      const json = await res.json();
+   111→      if (json.error) throw new Error(json.message);
+   112→
+   113→      setReports(json.reports || []);
+   114→      setTsetmcInfo(json.tsetmcInfo || null);
+   115→      setActiveSymbol(json.symbol || q);
+   116→      setActiveCompanyName(json.companyName || q);
+   117→    } catch (err) {
+   118→      setError(err instanceof Error ? err.message : 'خطای نامشخص');
+   119→      setReports([]);
+   120→      setTsetmcInfo(null);
+   121→      setActiveSymbol(q);
+   122→      setActiveCompanyName(q);
+   123→    } finally {
+   124→      setSearchLoading(false);
+   125→    }
+   126→  }, [searchQuery]);
+   127→
+   128→  const refreshReports = useCallback(async () => {
+   129→    if (!activeSymbol) return;
+   130→    setLoading(true);
+   131→    setError(null);
+   132→    try {
+   133→      const res = await fetch(`/api/codal/reports?symbol=${encodeURIComponent(activeSymbol)}`);
+   134→      if (!res.ok) throw new Error('خطا در دریافت اطلاعات');
+   135→      const json = await res.json();
+   136→      if (json.error) throw new Error(json.message);
+   137→      setReports(json.reports || []);
+   138→      setTsetmcInfo(json.tsetmcInfo || null);
+   139→    } catch (err) {
+   140→      setError(err instanceof Error ? err.message : 'خطای نامشخص');
+   141→    } finally {
+   142→      setLoading(false);
+   143→    }
+   144→  }, [activeSymbol]);
+   145→
+   146→  const reportTypes = useMemo(() => {
+   147→    const types = new Set(reports.map(r => r.reportType));
+   148→    return Array.from(types).sort();
+   149→  }, [reports]);
+   150→
+   151→  const filtered = useMemo(() => {
+   152→    let result = reports;
+   153→    if (searchFilter.trim()) {
+   154→      const q = searchFilter.trim().toLowerCase();
+   155→      result = result.filter(r =>
+   156→        r.title.toLowerCase().includes(q) ||
+   157→        r.companyName.toLowerCase().includes(q) ||
+   158→        r.letterCode.toLowerCase().includes(q)
+   159→      );
+   160→    }
+   161→    if (auditedFilter === 'audited') result = result.filter(r => r.isAudited);
+   162→    else if (auditedFilter === 'not-audited') result = result.filter(r => !r.isAudited);
+   163→    if (periodFilter !== 'all') result = result.filter(r => r.periodType === periodFilter);
+   164→    if (typeFilter !== 'all') result = result.filter(r => r.reportType === typeFilter);
+   165→
+   166→    result.sort((a, b) => {
+   167→      let cmp = 0;
+   168→      if (sortField === 'date') cmp = (a.date || '').localeCompare(b.date || '');
+   169→      else if (sortField === 'title') cmp = a.title.localeCompare(b.title, 'fa');
+   170→      else cmp = a.reportType.localeCompare(b.reportType, 'fa');
+   171→      return sortDir === 'asc' ? cmp : -cmp;
+   172→    });
+   173→    return result;
+   174→  }, [reports, searchFilter, auditedFilter, periodFilter, typeFilter, sortField, sortDir]);
+   175→
+   176→  const toggleSort = (field: SortField) => {
+   177→    if (sortField === field) setSortDir(d => d === 'asc' ? 'desc' : 'asc');
+   178→    else { setSortField(field); setSortDir('desc'); }
+   179→  };
+   180→
+   181→  const SortIcon = ({ field }: { field: SortField }) => {
+   182→    if (sortField !== field) return <span className="w-3 inline-block" />;
+   183→    return sortDir === 'asc'
+   184→      ? <ChevronUp className="w-3 h-3 inline-block" />
+   185→      : <ChevronDown className="w-3 h-3 inline-block" />;
+   186→  };
+   187→
+   188→  const formatDate = (dateStr: string) => {
+   189→    if (!dateStr) return '—';
+   190→    try {
+   191→      const d = new Date(dateStr);
+   192→      if (isNaN(d.getTime())) return dateStr;
+   193→      return new Intl.DateTimeFormat('fa-IR', { year: 'numeric', month: 'long', day: 'numeric' }).format(d);
+   194→    } catch { return dateStr; }
+   195→  };
+   196→
+   197→  const hasFilters = auditedFilter !== 'all' || periodFilter !== 'all' || typeFilter !== 'all';
+   198→
+   199→  return (
+   200→    <div className="min-h-screen flex flex-col" style={{ background: 'var(--bg-app)' }}>
+   201→      {/* ===== PAGE HEADER ===== */}
+   202→      <header
+   203→        className="sticky top-0 z-30 px-4 md:px-8 py-4 border-b"
+   204→        style={{ background: 'var(--bg-app)', borderColor: 'var(--border-fin)' }}
+   205→      >
+   206→        <div className="max-w-7xl mx-auto flex items-center justify-between gap-4">
+   207→          <div className="flex items-center gap-3">
+   208→            <Button
+   209→              variant="ghost"
+   210→              size="sm"
+   211→              onClick={onBack}
+   212→              className="gap-1.5 text-xs text-[var(--text-sub)] hover:text-white -ml-2"
+   213→            >
+   214→              <ArrowRight className="w-4 h-4" />
+   215→              بازگشت
+   216→            </Button>
+   217→            <div className="w-px h-6 bg-[var(--border-fin)]" />
+   218→            <div className="flex items-center gap-2">
+   219→              <FileText className="w-5 h-5" style={{ color: 'var(--c-blue)' }} />
+   220→              <h1 className="text-base font-black text-white m-0">استخراج گزارشات کدال</h1>
+   221→            </div>
+   222→          </div>
+   223→
+   224→          {activeSymbol && (
+   225→            <div className="flex items-center gap-2">
+   226→              <Button
+   227→                size="sm"
+   228→                onClick={() => onGoToDashboard(activeSymbol)}
+   229→                className="gap-1.5 text-xs"
+   230→                style={{ background: 'rgba(56,189,248,0.15)', color: 'var(--c-blue)', border: '1px solid rgba(56,189,248,0.25)' }}
+   231→                variant="outline"
+   232→              >
+   233→                <BarChart3 className="w-3.5 h-3.5" />
+   234→                داشبورد تحلیلی
+   235→              </Button>
+   236→            </div>
+   237→          )}
+   238→        </div>
+   239→      </header>
+   240→
+   241→      {/* ===== SEARCH BAR ===== */}
+   242→      <div className="px-4 md:px-8 py-5 border-b" style={{ borderColor: 'var(--border-fin)' }}>
+   243→        <div className="max-w-7xl mx-auto">
+   244→          <div className="flex gap-3 max-w-xl">
+   245→            <div className="relative flex-1">
+   246→              <Search className="absolute right-3 top-1/2 -translate-y-1/2 w-4 h-4 text-[var(--text-sub)]" />
+   247→              <Input
+   248→                placeholder="نام شرکت یا نماد بورسی..."
+   249→                value={searchQuery}
+   250→                onChange={(e) => setSearchQuery(e.target.value)}
+   251→                onKeyDown={(e) => { if (e.key === 'Enter') doSearch(); }}
+   252→                className="h-11 pr-10 text-sm bg-[rgba(0,0,0,0.3)] border-[var(--border-fin)] text-white placeholder:text-[var(--text-sub)] focus:border-[var(--c-blue)]"
+   253→                dir="rtl"
+   254→                disabled={searchLoading}
+   255→                autoComplete="off"
+   256→              />
+   257→            </div>
+   258→            <Button
+   259→              onClick={() => doSearch()}
+   260→              disabled={searchLoading || !searchQuery.trim()}
+   261→              className="h-11 px-6 font-bold gap-2"
+   262→              style={{ background: 'var(--c-blue)', color: '#0b1120' }}
+   263→            >
+   264→              {searchLoading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Search className="w-4 h-4" />}
+   265→              جستجو
+   266→            </Button>
+   267→          </div>
+   268→          {error && !activeSymbol && (
+   269→            <div className="mt-3 p-2.5 rounded-lg text-sm flex items-center gap-2" style={{ background: 'rgba(248,113,113,0.08)', border: '1px solid rgba(248,113,113,0.2)' }}>
+   270→              <XCircle className="w-4 h-4 flex-shrink-0" style={{ color: 'var(--c-red)' }} />
+   271→              <span style={{ color: 'var(--c-red)' }}>{error}</span>
+   272→            </div>
+   273→          )}
+   274→        </div>
+   275→      </div>
+   276→
+   277→      {/* ===== RESULTS AREA ===== */}
+   278→      <main className="flex-1 px-4 md:px-8 py-5">
+   279→        <div className="max-w-7xl mx-auto space-y-4">
+   280→
+   281→          {/* Active symbol header + TSETMC info */}
+   282→          {activeSymbol && (
+   283→            <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }}>
+   284→              <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 mb-3">
+   285→                <div className="flex items-center gap-3">
+   286→                  <div className="w-10 h-10 rounded-lg flex items-center justify-center" style={{ background: 'rgba(56,189,248,0.15)' }}>
+   287→                    <Building2 className="w-5 h-5" style={{ color: 'var(--c-blue)' }} />
+   288→                  </div>
+   289→                  <div>
+   290→                    <div className="flex items-center gap-2">
+   291→                      <span className="text-lg font-black text-white">{activeSymbol}</span>
+   292→                      {activeCompanyName !== activeSymbol && (
+   293→                        <span className="text-sm text-[var(--text-sub)]">— {activeCompanyName}</span>
+   294→                      )}
+   295→                    </div>
+   296→                    <span className="text-xs text-[var(--text-sub)]">
+   297→                      {loading ? 'در حال بارگذاری...' : `${filtered.length} گزارش از ${reports.length} مورد`}
+   298→                    </span>
+   299→                  </div>
+   300→                </div>
+   301→                <Button
+   302→                  variant="outline"
+   303→                  size="sm"
+   304→                  onClick={refreshReports}
+   305→                  disabled={loading}
+   306→                  className="gap-1.5 text-xs border-[var(--border-fin)] text-[var(--text-sub)] hover:text-white"
+   307→                >
+   308→                  <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
+   309→                  بروزرسانی
+   310→                </Button>
+   311→              </div>
+   312→
+   313→              {/* TSETMC Card */}
+   314→              {tsetmcInfo && (
+   315→                <div className="p-4 rounded-xl mb-4" style={{ background: 'var(--bg-card)', border: '1px solid var(--border-fin)' }}>
+   316→                  <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
+   317→                    <InfoItem label="نام شرکت" value={tsetmcInfo.name} />
+   318→                    <InfoItem label="نماد" value={tsetmcInfo.symbol} />
+   319→                    <InfoItem label="سرمایه ثبت‌شده" value={tsetmcInfo.listedCapital ? tsetmcInfo.listedCapital.toLocaleString('fa-IR') : '—'} />
+   320→                    <InfoItem label="سال مالی" value={tsetmcInfo.financialYear || '—'} />
+   321→                    <InfoItem label="صورت‌های مالی" value={tsetmcInfo.isic || '—'} />
+   322→                  </div>
+   323→                </div>
+   324→              )}
+   325→            </motion.div>
+   326→          )}
+   327→
+   328→          {/* Error after search */}
+   329→          {error && activeSymbol && (
+   330→            <div className="p-4 rounded-xl flex items-center gap-3" style={{ background: 'rgba(248,113,113,0.08)', border: '1px solid rgba(248,113,113,0.2)' }}>
+   331→              <XCircle className="w-5 h-5 flex-shrink-0" style={{ color: 'var(--c-red)' }} />
+   332→              <span className="text-sm" style={{ color: 'var(--c-red)' }}>{error}</span>
+   333→              <Button variant="ghost" size="sm" onClick={refreshReports} className="mr-auto text-xs">تلاش مجدد</Button>
+   334→            </div>
+   335→          )}
+   336→
+   337→          {/* Loading Skeleton */}
+   338→          {loading && (
+   339→            <div className="space-y-2">
+   340→              {Array.from({ length: 8 }).map((_, i) => (
+   341→                <div key={i} className="p-4 rounded-lg" style={{ background: 'var(--bg-card)', border: '1px solid var(--border-fin)' }}>
+   342→                  <div className="flex items-center gap-4">
+   343→                    <div className="h-4 w-24 rounded bg-white/5 animate-pulse" />
+   344→                    <div className="h-4 w-56 rounded bg-white/5 animate-pulse flex-1" />
+   345→                    <div className="h-4 w-20 rounded bg-white/5 animate-pulse" />
+   346→                    <div className="h-4 w-16 rounded bg-white/5 animate-pulse" />
+   347→                  </div>
+   348→                </div>
+   349→              ))}
+   350→            </div>
+   351→          )}
+   352→
+   353→          {/* Empty state — no search yet */}
+   354→          {!activeSymbol && !error && (
+   355→            <div className="py-16 text-center">
+   356→              <FileText className="w-14 h-14 mx-auto mb-4 text-[var(--text-sub)] opacity-40" />
+   357→              <p className="text-sm text-[var(--text-sub)] mb-1">نماد بورسی را جستجو کنید</p>
+   358→              <p className="text-xs text-[var(--text-sub)] opacity-60">لیست تمام گزارش‌های کدال با لینک مستقیم نمایش داده می‌شود</p>
+   359→            </div>
+   360→          )}
+   361→
+   362→          {/* No results */}
+   363→          {!loading && activeSymbol && !error && reports.length === 0 && (
+   364→            <div className="p-8 text-center rounded-xl" style={{ background: 'var(--bg-card)', border: '1px solid var(--border-fin)' }}>
+   365→              <FileText className="w-10 h-10 mx-auto mb-3 text-[var(--text-sub)]" />
+   366→              <p className="text-sm text-[var(--text-sub)]">گزارشی یافت نشد</p>
+   367→            </div>
+   368→          )}
+   369→
+   370→          {/* ===== FILTERS ===== */}
+   371→          {!loading && filtered.length > 0 && (
+   372→            <div className="p-3 rounded-xl" style={{ background: 'var(--bg-card)', border: '1px solid var(--border-fin)' }}>
+   373→              <div className="flex items-center gap-3 flex-wrap">
+   374→                <div className="relative flex-1 min-w-[200px]">
+   375→                  <Search className="absolute right-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-[var(--text-sub)]" />
+   376→                  <Input
+   377→                    placeholder="فیلتر عنوان گزارش..."
+   378→                    value={searchFilter}
+   379→                    onChange={(e) => setSearchFilter(e.target.value)}
+   380→                    className="h-8 pr-9 text-xs bg-[rgba(0,0,0,0.3)] border-[var(--border-fin)] text-white placeholder:text-[var(--text-sub)]"
+   381→                    dir="rtl"
+   382→                  />
+   383→                </div>
+   384→                <button
+   385→                  onClick={() => setShowFilters(!showFilters)}
+   386→                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs border border-[var(--border-fin)] text-[var(--text-sub)] hover:text-white hover:bg-white/5 transition-colors"
+   387→                >
+   388→                  <Filter className="w-3.5 h-3.5" />
+   389→                  فیلترها
+   390→                  {hasFilters && <span className="w-2 h-2 rounded-full" style={{ background: 'var(--c-blue)' }} />}
+   391→                </button>
+   392→              </div>
+   393→
+   394→              <AnimatePresence>
+   395→                {showFilters && (
+   396→                  <motion.div
+   397→                    initial={{ height: 0, opacity: 0 }}
+   398→                    animate={{ height: 'auto', opacity: 1 }}
+   399→                    exit={{ height: 0, opacity: 0 }}
+   400→                    transition={{ duration: 0.2 }}
+   401→                    className="overflow-hidden"
+   402→                  >
+   403→                    <div className="flex flex-wrap gap-3 mt-3 pt-3 border-t border-[var(--border-fin)]">
+   404→                      <FilterGroup label="حسابرسی:" value={auditedFilter} onChange={setAuditedFilter}
+   405→                        options={[
+   406→                          { v: 'all', l: 'همه' },
+   407→                          { v: 'audited', l: 'حسابرسی‌شده' },
+   408→                          { v: 'not-audited', l: 'غیرحسابرسی' },
+   409→                        ]}
+   410→                      />
+   411→                      <FilterGroup label="دوره:" value={periodFilter} onChange={setPeriodFilter}
+   412→                        options={[
+   413→                          { v: 'all', l: 'همه' },
+   414→                          { v: 'سالانه', l: 'سالانه' },
+   415→                          { v: 'میانی', l: 'میانی' },
+   416→                          { v: 'سایر', l: 'سایر' },
+   417→                        ]}
+   418→                      />
+   419→                      {reportTypes.length > 1 && (
+   420→                        <div className="flex items-center gap-1.5">
+   421→                          <span className="text-[10px] text-[var(--text-sub)]">نوع:</span>
+   422→                          <FilterBtn active={typeFilter === 'all'} onClick={() => setTypeFilter('all')}>همه</FilterBtn>
+   423→                          {reportTypes.filter(t => t !== 'سایر').map(t => (
+   424→                            <FilterBtn key={t} active={typeFilter === t} onClick={() => setTypeFilter(t)}
+   425→                              activeBg={REPORT_TYPE_COLORS[t]} activeColor={REPORT_TYPE_TEXT_COLORS[t]}>
+   426→                              {t}
+   427→                            </FilterBtn>
+   428→                          ))}
+   429→                        </div>
+   430→                      )}
+   431→                    </div>
+   432→                  </motion.div>
+   433→                )}
+   434→              </AnimatePresence>
+   435→            </div>
+   436→          )}
+   437→
+   438→          {/* ===== REPORTS TABLE ===== */}
+   439→          {!loading && !error && filtered.length > 0 && (
+   440→            <div className="rounded-xl overflow-hidden" style={{ background: 'var(--bg-card)', border: '1px solid var(--border-fin)' }}>
+   441→              {/* Table Header */}
+   442→              <div className="hidden sm:grid grid-cols-[1fr_130px_110px_90px_90px] gap-2 px-4 py-2.5 text-[10px] font-bold text-[var(--text-sub)] uppercase tracking-wider border-b" style={{ borderColor: 'var(--border-fin)' }}>
+   443→                <button onClick={() => toggleSort('title')} className="flex items-center gap-1 text-right hover:text-white transition-colors">
+   444→                  عنوان گزارش <SortIcon field="title" />
+   445→                </button>
+   446→                <button onClick={() => toggleSort('date')} className="flex items-center gap-1 hover:text-white transition-colors">
+   447→                  تاریخ <SortIcon field="date" />
+   448→                </button>
+   449→                <div>نوع گزارش</div>
+   450→                <div>دوره</div>
+   451→                <div>وضعیت</div>
+   452→              </div>
+   453→
+   454→              {/* Rows */}
+   455→              {filtered.map((report, idx) => (
+   456→                <motion.div
+   457→                  key={`${report.letterCode}-${idx}`}
+   458→                  initial={{ opacity: 0 }}
+   459→                  animate={{ opacity: 1 }}
+   460→                  transition={{ delay: Math.min(idx * 0.02, 0.3) }}
+   461→                >
+   462→                  <button
+   463→                    onClick={() => setExpandedIdx(expandedIdx === idx ? null : idx)}
+   464→                    className="w-full px-4 py-3 flex flex-col sm:grid sm:grid-cols-[1fr_130px_110px_90px_90px] gap-2 items-start sm:items-center text-right hover:bg-white/[0.03] transition-colors border-b last:border-b-0"
+   465→                    style={{ borderColor: 'var(--border-fin)' }}
+   466→                  >
+   467→                    <div className="flex-1 min-w-0">
+   468→                      <div className="flex items-center gap-2">
+   469→                        <FileText className="w-3.5 h-3.5 flex-shrink-0 text-[var(--text-sub)]" />
+   470→                        <span className="text-sm text-white font-medium truncate">{report.title}</span>
+   471→                      </div>
+   472→                      <div className="flex items-center gap-2 mt-1 sm:hidden">
+   473→                        <span className="text-[10px] text-[var(--text-sub)]">{formatDate(report.date)}</span>
+   474→                        <TypeBadge type={report.reportType} />
+   475→                        <PeriodBadge period={report.periodType} />
+   476→                      </div>
+   477→                    </div>
+   478→                    <div className="hidden sm:flex items-center gap-1.5 text-xs text-[var(--text-sub)]">
+   479→                      <Calendar className="w-3 h-3" />
+   480→                      {formatDate(report.date)}
+   481→                    </div>
+   482→                    <div className="hidden sm:block"><TypeBadge type={report.reportType} /></div>
+   483→                    <div className="hidden sm:block"><PeriodBadge period={report.periodType} /></div>
+   484→                    <div className="hidden sm:flex justify-end">
+   485→                      {report.isAudited ? (
+   486→                        <div className="flex items-center gap-1 text-[10px]" style={{ color: 'var(--c-green)' }}>
+   487→                          <Shield className="w-3 h-3" /> حسابرسی
+   488→                        </div>
+   489→                      ) : (
+   490→                        <div className="flex items-center gap-1 text-[10px] text-[var(--text-sub)]">
+   491→                          <Layers className="w-3 h-3" /> پیش‌نویس
+   492→                        </div>
+   493→                      )}
+   494→                    </div>
+   495→                  </button>
+   496→
+   497→                  <AnimatePresence>
+   498→                    {expandedIdx === idx && (
+   499→                      <motion.div
+   500→                        initial={{ height: 0, opacity: 0 }}
+   501→                        animate={{ height: 'auto', opacity: 1 }}
+   502→                        exit={{ height: 0, opacity: 0 }}
+   503→                        transition={{ duration: 0.2 }}
+   504→                        className="overflow-hidden"
+   505→                      >
+   506→                        <div className="px-4 pb-4 pt-1">
+   507→                          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mb-3 p-3 rounded-lg" style={{ background: 'rgba(0,0,0,0.2)' }}>
+   508→                            <DetailItem label="کد نامه" value={report.letterCode} mono />
+   509→                            <DetailItem label="شماره پیگیری" value={report.tracingNo} mono />
+   510→                            <DetailItem label="نوع صورت‌ها" value={report.isConsolidated ? 'تلفیقی' : 'غیرتلفیقی'} />
+   511→                            <DetailItem label="شرکت" value={report.companyName} />
+   512→                          </div>
+   513→                          <div className="flex items-center gap-2">
+   514→                            {report.url && (
+   515→                              <a href={report.url} target="_blank" rel="noopener noreferrer"
+   516→                                onClick={e => e.stopPropagation()}
+   517→                                className="flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-bold transition-colors hover:scale-[1.02]"
+   518→                                style={{ background: 'rgba(56,189,248,0.15)', color: 'var(--c-blue)', border: '1px solid rgba(56,189,248,0.2)' }}>
+   519→                                <ExternalLink className="w-3 h-3" />
+   520→                                مشاهده در کدال
+   521→                              </a>
+   522→                            )}
+   523→                            {report.excelUrl && (
+   524→                              <a href={report.excelUrl.startsWith('http') ? report.excelUrl : `https://excel.codal.ir${report.excelUrl}`}
+   525→                                target="_blank" rel="noopener noreferrer"
+   526→                                onClick={e => e.stopPropagation()}
+   527→                                className="flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-bold transition-colors hover:scale-[1.02]"
+   528→                                style={{ background: 'rgba(52,211,153,0.15)', color: 'var(--c-green)', border: '1px solid rgba(52,211,153,0.2)' }}>
+   529→                                <Download className="w-3 h-3" />
+   530→                                دانلود اکسل
+   531→                              </a>
+   532→                            )}
+   533→                          </div>
+   534→                        </div>
+   535→                      </motion.div>
+   536→                    )}
+   537→                  </AnimatePresence>
+   538→                </motion.div>
+   539→              ))}
+   540→            </div>
+   541→          )}
+   542→
+   543→          {/* Summary Footer */}
+   544→          {!loading && filtered.length > 0 && (
+   545→            <div className="flex items-center justify-between px-3 py-2 text-[10px] text-[var(--text-sub)]">
+   546→              <span>
+   547→                {filtered.length} گزارش
+   548→                {filtered.length !== reports.length && ` (از ${reports.length} فیلتر شده)`}
+   549→              </span>
+   550→              <div className="flex items-center gap-3">
+   551→                <span>حسابرسی‌شده: {filtered.filter(r => r.isAudited).length}</span>
+   552→                <span>سالانه: {filtered.filter(r => r.periodType === 'سالانه').length}</span>
+   553→                <span>میانی: {filtered.filter(r => r.periodType === 'میانی').length}</span>
+   554→              </div>
+   555→            </div>
+   556→          )}
+   557→        </div>
+   558→      </main>
+   559→
+   560→      {/* ===== STICKY FOOTER ===== */}
+   561→      <footer className="sticky bottom-0 px-4 md:px-8 py-3 border-t text-center" style={{ background: 'var(--bg-app)', borderColor: 'var(--border-fin)' }}>
+   562→        <p className="text-[10px] text-[var(--text-sub)] m-0">
+   563→          داده‌ها مستقیماً از سامانه کدال (codal.ir) استخراج می‌شوند
+   564→        </p>
+   565→      </footer>
+   566→    </div>
+   567→  );
+   568→}
+   569→
+   570→// ─── Sub-components ───
+   571→
+   572→function InfoItem({ label, value }: { label: string; value: string }) {
+   573→  return (
+   574→    <div>
+   575→      <div className="text-[10px] text-[var(--text-sub)]">{label}</div>
+   576→      <div className="text-xs text-white font-bold mt-0.5">{value}</div>
+   577→    </div>
+   578→  );
+   579→}
+   580→
+   581→function DetailItem({ label, value, mono }: { label: string; value: string; mono?: boolean }) {
+   582→  return (
+   583→    <div>
+   584→      <div className="text-[10px] text-[var(--text-sub)]">{label}</div>
+   585→      <div className={`text-xs text-white mt-0.5 ${mono ? 'font-mono' : ''}`}>{value || '—'}</div>
+   586→    </div>
+   587→  );
+   588→}
+   589→
+   590→function TypeBadge({ type }: { type: string }) {
+   591→  return (
+   592→    <span className="inline-block px-2 py-0.5 rounded text-[10px] font-bold"
+   593→      style={{ background: REPORT_TYPE_COLORS[type] || 'rgba(148,163,184,0.1)', color: REPORT_TYPE_TEXT_COLORS[type] || 'var(--text-sub)' }}>
+   594→      {type}
+   595→    </span>
+   596→  );
+   597→}
+   598→
+   599→function PeriodBadge({ period }: { period: string }) {
+   600→  const isAnnual = period === 'سالانه';
+   601→  return (
+   602→    <span className="inline-block px-2 py-0.5 rounded text-[10px] font-bold"
+   603→      style={{ background: isAnnual ? 'rgba(251,191,36,0.12)' : 'rgba(148,163,184,0.08)', color: isAnnual ? 'var(--c-yellow)' : 'var(--text-sub)' }}>
+   604→      {period}
+   605→    </span>
+   606→  );
+   607→}
+   608→
+   609→function FilterBtn({ children, active, onClick, activeBg, activeColor }: {
+   610→  children: React.ReactNode; active: boolean; onClick: () => void;
+   611→  activeBg?: string; activeColor?: string;
+   612→}) {
+   613→  return (
+   614→    <button
+   615→      onClick={onClick}
+   616→      className="px-2 py-1 rounded text-[10px] font-bold transition-colors"
+   617→      style={active
+   618→        ? { background: activeBg || 'rgba(56,189,248,0.2)', color: activeColor || 'var(--c-blue)' }
+   619→        : { color: 'var(--text-sub)' }}
+   620→    >
+   621→      {children}
+   622→    </button>
+   623→  );
+   624→}
+   625→
+   626→function FilterGroup<T extends string>({ label, value, onChange, options }: {
+   627→  label: string; value: T; onChange: (v: T) => void;
+   628→  options: { v: T; l: string }[];
+   629→}) {
+   630→  return (
+   631→    <div className="flex items-center gap-1.5">
+   632→      <span className="text-[10px] text-[var(--text-sub)]">{label}</span>
+   633→      {options.map(o => (
+   634→        <FilterBtn key={o.v} active={value === o.v} onClick={() => onChange(o.v)}>{o.l}</FilterBtn>
+   635→      ))}
+   636→    </div>
+   637→  );
+   638→}
