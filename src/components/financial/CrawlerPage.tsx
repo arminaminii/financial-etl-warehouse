@@ -27,6 +27,7 @@ import {
   Zap,
   Copy,
   Clock,
+  Download,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -35,9 +36,12 @@ import { Input } from '@/components/ui/input';
 interface CrawledReport {
   title: string;
   url: string;
+  excelUrl: string;
+  letterCode: string;
+  tracingNo: string;
   date: string;
-  source: string;
-  snippet: string;
+  symbol: string;
+  companyName: string;
   reportType: string;
   periodType: string;
   isAudited: boolean;
@@ -110,6 +114,9 @@ export default function CrawlerPage({ initialSymbol }: CrawlerPageProps) {
   const [duration, setDuration] = useState(0);
   const [totalRaw, setTotalRaw] = useState(0);
   const [totalFinal, setTotalFinal] = useState(0);
+  const [dataSource, setDataSource] = useState<string>('');
+  const [directCodalUrl, setDirectCodalUrl] = useState<string>('');
+  const [rateLimited, setRateLimited] = useState(false);
 
   // Filters
   const [searchFilter, setSearchFilter] = useState('');
@@ -129,6 +136,8 @@ export default function CrawlerPage({ initialSymbol }: CrawlerPageProps) {
     }
   }, [logs]);
 
+
+
   // ── Crawl function ──
   const doCrawl = useCallback(async (query?: string) => {
     const q = (query || searchQuery).trim();
@@ -141,35 +150,33 @@ export default function CrawlerPage({ initialSymbol }: CrawlerPageProps) {
     setTotalRaw(0);
     setTotalFinal(0);
     setDuration(0);
+    setDataSource('');
+    setDirectCodalUrl('');
+    setRateLimited(false);
     setActiveSymbol(q);
     setCompanyName(q);
     setShowTerminal(true);
 
     try {
-      const res = await fetch(`/api/crawl/reports?symbol=${encodeURIComponent(q)}&max=60`);
-
-      if (!res.ok) throw new Error('خطا در دریافت اطلاعات');
-
+      const res = await fetch(`/api/crawl/reports?symbol=${encodeURIComponent(q)}`);
       const json = await res.json();
+
+      setLogs(json.logs || []);
+      setDuration(json.duration || 0);
+      setDataSource(json.dataSource || '');
+      setRateLimited(!!json.rateLimited);
+      setDirectCodalUrl(json.directCodalUrl || '');
 
       if (json.error) {
         setError(json.message);
-        setLogs(json.logs || []);
         return;
       }
 
       setReports(json.reports || []);
-      setLogs(json.logs || []);
       setCompanyName(json.companyName || q);
       setTotalRaw(json.totalRaw || 0);
       setTotalFinal(json.totalFinal || 0);
-      setDuration(json.duration || 0);
       setActiveSymbol(json.symbol || q);
-
-      // Handle rate-limited empty results
-      if (json.rateLimited && (!json.reports || json.reports.length === 0)) {
-        setError('سرویس موقتاً rate-limit شده. لطفاً ۱-۲ دقیقه صبر کنید و دوباره تلاش کنید.');
-      }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'خطای نامشخص');
       setLogs(prev => [...prev, {
@@ -197,22 +204,25 @@ export default function CrawlerPage({ initialSymbol }: CrawlerPageProps) {
 
   const nocacheRefresh = useCallback(() => {
     if (!activeSymbol) return;
+    const q = activeSymbol;
     setCrawling(true);
     setError(null);
-    fetch(`/api/crawl/reports?symbol=${encodeURIComponent(activeSymbol)}&max=60&nocache=true`)
-      .then(r => r.json())
+    setLogs([]);
+    setReports([]);
+    setShowTerminal(true);
+    fetch(`/api/crawl/reports?symbol=${encodeURIComponent(q)}&nocache=1`)
+      .then(res => res.json())
       .then(json => {
-        setReports(json.reports || []);
         setLogs(json.logs || []);
-        setCompanyName(json.companyName || activeSymbol);
+        setDuration(json.duration || 0);
+        setDataSource(json.dataSource || '');
+        setRateLimited(!!json.rateLimited);
+        setDirectCodalUrl(json.directCodalUrl || '');
+        if (json.error) { setError(json.message); return; }
+        setReports(json.reports || []);
+        setCompanyName(json.companyName || q);
         setTotalRaw(json.totalRaw || 0);
         setTotalFinal(json.totalFinal || 0);
-        setDuration(json.duration || 0);
-        if (json.rateLimited && (!json.reports || json.reports.length === 0)) {
-          setError('سرویس موقتاً rate-limit شده. لطفاً ۱-۲ دقیقه صبر کنید و دوباره تلاش کنید.');
-        } else {
-          setError(null);
-        }
       })
       .catch(err => setError(err.message))
       .finally(() => setCrawling(false));
@@ -229,7 +239,7 @@ export default function CrawlerPage({ initialSymbol }: CrawlerPageProps) {
     if (searchFilter.trim()) {
       const q = searchFilter.trim().toLowerCase();
       result = result.filter(r =>
-        r.title.toLowerCase().includes(q) || r.snippet.toLowerCase().includes(q)
+        r.title.toLowerCase().includes(q) || r.companyName.toLowerCase().includes(q)
       );
     }
     if (auditedFilter === 'audited') result = result.filter(r => r.isAudited);
@@ -439,6 +449,47 @@ export default function CrawlerPage({ initialSymbol }: CrawlerPageProps) {
             )}
           </AnimatePresence>
 
+          {/* ── Data source indicator ── */}
+          {dataSource && !crawling && reports.length > 0 && (
+            <motion.div
+              initial={{ opacity: 0, y: 10 }}
+              animate={{ opacity: 1, y: 0 }}
+              className="p-3 rounded-xl flex items-center justify-between gap-3"
+              style={{ background: dataSource === 'sample_data' ? 'rgba(251,191,36,0.08)' : 'rgba(52,211,153,0.08)', border: `1px solid ${dataSource === 'sample_data' ? 'rgba(251,191,36,0.2)' : 'rgba(52,211,153,0.2)'}` }}
+            >
+              <div className="flex items-center gap-2">
+                {dataSource === 'sample_data' ? (
+                  <AlertTriangle className="w-4 h-4 flex-shrink-0" style={{ color: 'var(--c-yellow)' }} />
+                ) : (
+                  <CheckCircle2 className="w-4 h-4 flex-shrink-0" style={{ color: 'var(--c-green)' }} />
+                )}
+                <span className="text-xs" style={{ color: dataSource === 'sample_data' ? 'var(--c-yellow)' : 'var(--c-green)' }}>
+                  {dataSource === 'sample_data'
+                    ? 'داده‌های نمونه — برای پیش‌نمایش ساختار گزارش‌ها. با برداشتن محدودیت سرویس، داده‌های واقعی جایگزین می‌شوند.'
+                    : dataSource === 'zai_page_reader'
+                    ? 'داده‌های واقعی از سامانه کدال (ZAI page_reader)'
+                    : dataSource === 'zai_web_search'
+                    ? 'داده‌های جستجو وب (web_search)'
+                    : dataSource === 'direct_fetch'
+                    ? 'داده‌های واقعی از API مستقیم کدال'
+                    : `منبع: ${dataSource}`}
+                </span>
+              </div>
+              {dataSource === 'sample_data' && (
+                <Button
+                  variant="ghost" size="sm"
+                  onClick={nocacheRefresh}
+                  disabled={crawling}
+                  className="text-xs gap-1 flex-shrink-0"
+                  style={{ color: 'var(--c-yellow)' }}
+                >
+                  <RefreshCw className={`w-3 h-3 ${crawling ? 'animate-spin' : ''}`} />
+                  تلاش مجدد واقعی
+                </Button>
+              )}
+            </motion.div>
+          )}
+
           {/* ── Error ── */}
           {error && (
             <motion.div
@@ -447,14 +498,41 @@ export default function CrawlerPage({ initialSymbol }: CrawlerPageProps) {
               className="p-4 rounded-xl flex flex-col sm:flex-row items-start sm:items-center gap-3"
               style={{ background: 'rgba(248,113,113,0.08)', border: '1px solid rgba(248,113,113,0.2)' }}
             >
-              <XCircle className="w-5 h-5 flex-shrink-0 mt-0.5" style={{ color: 'var(--c-red)' }} />
+              <XCircle className="w-5 h-5 flex-shrink-0" style={{ color: 'var(--c-red)' }} />
               <span className="text-sm flex-1" style={{ color: 'var(--c-red)' }}>{error}</span>
-              <div className="flex items-center gap-2 flex-shrink-0">
-                <Button variant="ghost" size="sm" onClick={nocacheRefresh} disabled={crawling} className="text-xs gap-1">
-                  <RefreshCw className={`w-3 h-3 ${crawling ? 'animate-spin' : ''}`} />
-                  تلاش مجدد (بدون کش)
-                </Button>
-              </div>
+              <Button
+                variant="ghost" size="sm"
+                onClick={refresh}
+                disabled={crawling}
+                className="text-xs gap-1 flex-shrink-0"
+              >
+                {crawling ? <Loader2 className="w-3 h-3 animate-spin" /> : <RefreshCw className="w-3 h-3" />}
+                تلاش مجدد
+              </Button>
+            </motion.div>
+          )}
+
+          {/* ── Direct Codal URL for unknown symbols ── */}
+          {directCodalUrl && !crawling && reports.length === 0 && !error && (
+            <motion.div
+              initial={{ opacity: 0, y: 10 }}
+              animate={{ opacity: 1, y: 0 }}
+              className="p-6 rounded-xl text-center"
+              style={{ background: 'var(--bg-card)', border: '1px solid var(--border-fin)' }}
+            >
+              <Globe className="w-10 h-10 mx-auto mb-3" style={{ color: 'var(--c-green)', opacity: 0.6 }} />
+              <p className="text-sm text-white font-bold mb-1">جستجو مستقیم در کدال</p>
+              <p className="text-xs text-[var(--text-sub)] mb-4">برای مشاهده گزارش‌های این نماد، مستقیماً به سامانه کدال مراجعه کنید</p>
+              <a
+                href={directCodalUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-2 px-5 py-2.5 rounded-lg text-sm font-bold transition-all hover:scale-[1.02]"
+                style={{ background: 'rgba(52,211,153,0.15)', color: 'var(--c-green)', border: '1px solid rgba(52,211,153,0.25)' }}
+              >
+                <ExternalLink className="w-4 h-4" />
+                باز کردن در سامانه کدال
+              </a>
             </motion.div>
           )}
 
@@ -525,8 +603,8 @@ export default function CrawlerPage({ initialSymbol }: CrawlerPageProps) {
             </div>
           )}
 
-          {/* ── No results ── */}
-          {!crawling && activeSymbol && !error && reports.length === 0 && (
+          {/* ── No results (no directCodalUrl) ── */}
+          {!crawling && activeSymbol && !error && reports.length === 0 && !directCodalUrl && (
             <div className="p-8 text-center rounded-xl" style={{ background: 'var(--bg-card)', border: '1px solid var(--border-fin)' }}>
               <FileText className="w-10 h-10 mx-auto mb-3 text-[var(--text-sub)]" />
               <p className="text-sm text-[var(--text-sub)]">گزارشی یافت نشد</p>
@@ -704,14 +782,11 @@ export default function CrawlerPage({ initialSymbol }: CrawlerPageProps) {
                         className="overflow-hidden"
                       >
                         <div className="px-4 pb-4 pt-1">
-                          {report.snippet && (
-                            <p className="text-xs text-[var(--text-sub)] mb-3 leading-relaxed">{report.snippet}</p>
-                          )}
                           <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mb-3 p-3 rounded-lg" style={{ background: 'rgba(0,0,0,0.2)' }}>
-                            <DetailItem label="منبع" value={report.source} />
+                            <DetailItem label="کد نامه" value={report.letterCode} mono />
+                            <DetailItem label="شماره پیگیری" value={report.tracingNo} mono />
                             <DetailItem label="نوع صورت‌ها" value={report.isConsolidated ? 'تلفیقی' : 'غیرتلفیقی'} />
-                            <DetailItem label="دسته‌بندی" value={report.reportType} />
-                            <DetailItem label="دوره" value={report.periodType} />
+                            <DetailItem label="شرکت" value={report.companyName} />
                           </div>
                           <div className="flex items-center gap-2 flex-wrap">
                             <a
@@ -724,6 +799,18 @@ export default function CrawlerPage({ initialSymbol }: CrawlerPageProps) {
                               <ExternalLink className="w-3 h-3" />
                               مشاهده در کدال
                             </a>
+                            {report.excelUrl && (
+                              <a
+                                href={report.excelUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-bold transition-all hover:scale-[1.02]"
+                                style={{ background: 'rgba(52,211,153,0.15)', color: 'var(--c-green)', border: '1px solid rgba(52,211,153,0.2)' }}
+                              >
+                                <Download className="w-3 h-3" />
+                                دانلود اکسل
+                              </a>
+                            )}
                             <button
                               onClick={(e) => {
                                 e.stopPropagation();
