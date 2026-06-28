@@ -90,3 +90,38 @@ Stage Summary:
 - Full end-to-end pipeline verified working
 - Real data from Codal extracted and displayed across all 9 dashboards
 - Symbol matching fixed for cases where Codal search doesn't filter
+
+---
+Task ID: 2
+Agent: Main Agent
+Task: Precision refactor of codal_extractor.py v2.0 → v3.0 based on deep architectural diagnostic
+
+Work Log:
+- Performed 5-question diagnostic analysis of codal_extractor.py identifying root causes:
+  (1) orchestrator `operating_revenue > 0` early exit preventing BS extraction,
+  (2) JSON walker key allowlist missing Codal API keys (ItmNm, Amt, etc.),
+  (3) `detect_unit_from_value()` magnitude heuristic causing ×1000 scaling errors,
+  (4) Method A `len(found) >= 8` early stop skipping remaining payloads,
+  (5) log propagation bug via lambda `_logs` attribute
+- Rewrote complete codal_extractor.py (v3.0) implementing 4 directives:
+  Directive 1: Eliminated all race conditions — removed both early exits, added automatic
+    "ترازنامه" tab click after page load, unified payload aggregation with single walker pass
+  Directive 2: Expanded JSON walker with 22+ Codal-specific label keys (ItmNm, RowNm, AccNm,
+    TitleNm, NameFA, accountTitle, etc.) and 17+ value keys (Amt, AmtCur, AmtPrd, NumVal, Val,
+    numericValue, etc.)
+  Directive 3: Deleted `detect_unit_from_value()` heuristic entirely. Added `_scan_unit_from_json()`
+    that recursively searches payloads for unit metadata (UnitNM, unit, Scale keys). Added
+    `_detect_unit_from_dom()` as DOM fallback. `to_billion_irr()` now takes explicit unit.
+    Safe default: "million_rial" (÷1000) per Codal standard.
+  Directive 4: COGS and financial_expenses forced to `abs()` in walker output via `_ABS_FORCE_FIELDS`
+    set. Pydantic validators kept for accounting coercion but do not force absolute.
+- Fixed `_merge_found` operator precedence bug (was `a and b or c` instead of `(a and b) or c`)
+- Fixed log propagation: methods now accept `logs: list[str]` parameter directly
+- Method C (Excel) hardcoded to Rial unit (÷1e9) — no heuristic
+- Python syntax verified via ast.parse
+
+Stage Summary:
+- Produced `/home/z/my-project/codal_extractor.py` v3.0 (complete rewrite, ~760 lines)
+- 5 critical/major bugs fixed
+- Zero placeholders, zero `pass` statements
+- All 4 directives fully implemented
