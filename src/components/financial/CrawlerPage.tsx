@@ -114,7 +114,6 @@ export default function CrawlerPage({ initialSymbol }: CrawlerPageProps) {
   const [duration, setDuration] = useState(0);
   const [totalRaw, setTotalRaw] = useState(0);
   const [totalFinal, setTotalFinal] = useState(0);
-  const [codalUrl, setCodalUrl] = useState('');
   const [retryCountdown, setRetryCountdown] = useState(0);
   const retryTimerRef = useRef<NodeJS.Timeout | null>(null);
 
@@ -151,7 +150,6 @@ export default function CrawlerPage({ initialSymbol }: CrawlerPageProps) {
     setTotalRaw(0);
     setTotalFinal(0);
     setDuration(0);
-    setCodalUrl('');
     setActiveSymbol(q);
     setCompanyName(q);
     setShowTerminal(true);
@@ -162,12 +160,11 @@ export default function CrawlerPage({ initialSymbol }: CrawlerPageProps) {
 
       setLogs(json.logs || []);
       setDuration(json.duration || 0);
-      setCodalUrl(json.codalUrl || '');
 
       if (json.crawlFailed || json.error) {
-        setError(json.message || 'خطا در کرال');
-        // Start auto-retry countdown: 30s + 10s per attempt
-        setRetryCountdown(30);
+        setError(json.message || 'خطا در دریافت اطلاعات از کدال');
+        // Use server-provided retryAfter, default to 30s
+        setRetryCountdown(json.retryAfter || 30);
         return;
       }
 
@@ -213,10 +210,9 @@ export default function CrawlerPage({ initialSymbol }: CrawlerPageProps) {
       .then(json => {
         setLogs(json.logs || []);
         setDuration(json.duration || 0);
-        setCodalUrl(json.codalUrl || '');
         if (json.crawlFailed || json.error) {
-          setError(json.message || 'خطا در کرال');
-          setRetryCountdown(30);
+          setError(json.message || 'خطا در دریافت اطلاعات از کدال');
+          setRetryCountdown(json.retryAfter || 30);
           return;
         }
         setReports(json.reports || []);
@@ -469,7 +465,7 @@ export default function CrawlerPage({ initialSymbol }: CrawlerPageProps) {
             )}
           </AnimatePresence>
 
-          {/* ── Error + Auto-retry + Codal Link ── */}
+          {/* ── Error + Auto-retry ── */}
           {error && (
             <motion.div
               initial={{ opacity: 0, y: 10 }}
@@ -486,7 +482,7 @@ export default function CrawlerPage({ initialSymbol }: CrawlerPageProps) {
                   )}
                 </div>
                 <div className="flex-1 min-w-0">
-                  <p className="text-sm font-bold text-white mb-1">کرال ناموفق</p>
+                  <p className="text-sm font-bold text-white mb-1">خطا در کرال</p>
                   <p className="text-xs text-[var(--text-sub)] leading-relaxed">{error}</p>
                   {retryCountdown > 0 && (
                     <p className="text-xs mt-1.5" style={{ color: 'var(--c-yellow)' }}>
@@ -496,30 +492,16 @@ export default function CrawlerPage({ initialSymbol }: CrawlerPageProps) {
                 </div>
               </div>
 
-              <div className="flex flex-col sm:flex-row gap-2">
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={refresh}
-                  disabled={crawling || retryCountdown > 0}
-                  className="flex-1 gap-2 border-[var(--border-fin)] text-[var(--text-sub)] hover:text-white"
-                >
-                  {crawling ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <RefreshCw className="w-3.5 h-3.5" />}
-                  تلاش مجدد
-                </Button>
-                {codalUrl && (
-                  <a
-                    href={codalUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="flex-1 flex items-center justify-center gap-2 px-4 py-2 rounded-md text-sm font-bold transition-all hover:scale-[1.01]"
-                    style={{ background: 'rgba(52,211,153,0.15)', color: 'var(--c-green)', border: '1px solid rgba(52,211,153,0.25)' }}
-                  >
-                    <ExternalLink className="w-3.5 h-3.5" />
-                    مشاهده در سامانه کدال
-                  </a>
-                )}
-              </div>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={refresh}
+                disabled={crawling || retryCountdown > 0}
+                className="w-full sm:w-auto gap-2 border-[var(--border-fin)] text-[var(--text-sub)] hover:text-white"
+              >
+                {crawling ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <RefreshCw className="w-3.5 h-3.5" />}
+                تلاش مجدد دستی
+              </Button>
             </motion.div>
           )}
 
@@ -590,12 +572,12 @@ export default function CrawlerPage({ initialSymbol }: CrawlerPageProps) {
             </div>
           )}
 
-          {/* ── No results ── */}
+          {/* ── No results (API returned 0 matching reports for this symbol) ── */}
           {!crawling && activeSymbol && !error && reports.length === 0 && (
             <div className="p-8 text-center rounded-xl" style={{ background: 'var(--bg-card)', border: '1px solid var(--border-fin)' }}>
               <FileText className="w-10 h-10 mx-auto mb-3 text-[var(--text-sub)]" />
-              <p className="text-sm text-[var(--text-sub)]">گزارشی یافت نشد</p>
-              <p className="text-xs text-[var(--text-sub)] mt-1 opacity-60">تعداد نتایج خام: {totalRaw} — ممکن است نماد اشتباه باشد</p>
+              <p className="text-sm text-[var(--text-sub)]">گزارشی برای این نماد در کدال یافت نشد</p>
+              <p className="text-xs text-[var(--text-sub)] mt-1 opacity-60">تعداد نتایج خام دریافت‌شده: {totalRaw}</p>
             </div>
           )}
 
