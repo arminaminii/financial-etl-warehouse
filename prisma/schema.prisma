@@ -1,8 +1,7 @@
-// This is your Prisma schema file,
-// learn more about it in the docs: https://pris.ly/d/prisma-schema
-
-// Looking for ways to speed up your queries, or scale easily with your serverless or edge functions?
-// Try Prisma Accelerate: https://pris.ly/cli/accelerate-init
+// ═══════════════════════════════════════════════════════════════
+// Financial Data Warehouse — SSIS-like ETL Architecture
+// Star Schema: Dimensions + Facts + Staging + ETL Logs + ML
+// ═══════════════════════════════════════════════════════════════
 
 generator client {
   provider = "prisma-client-js"
@@ -11,6 +10,223 @@ generator client {
 datasource db {
   provider = "sqlite"
   url      = env("DATABASE_URL")
+}
+
+// ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+// DIMENSION TABLES (بُعدی‌ها)
+// ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+model DimCompany {
+  id           Int       @id @default(autoincrement())
+  symbol       String    @unique
+  name         String
+  nameEn       String    @default("")
+  industry     String    @default("")
+  sector       String    @default("")
+  tsetmcCode   String    @default("")
+  companyType  String    @default("")   // بورسی / فرابورسی / پایه
+  isin         String    @default("")
+  isActive     Boolean   @default(true)
+  firstSeenAt  DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  industryRel  DimIndustry?  @relation(fields: [industryId], references: [id])
+  industryId   Int?
+  factReports  FactFinancialReport[]
+  etlRuns      EtlExecution[]
+}
+
+model DimReportType {
+  id          Int    @id @default(autoincrement())
+  code        String @unique   // LetterCode from codal
+  title       String           // صورت‌های مالی، سود و زیان، ...
+  category    String           // financial_statements, profit_loss, balance_sheet, ...
+  description String @default("")
+  icon        String @default("file-text")
+
+  factReports FactFinancialReport[]
+}
+
+model DimPeriod {
+  id         Int    @id @default(autoincrement())
+  year       Int              // 1403, 1404
+  quarter    Int    @default(0) // 1,2,3,4 — 0 means annual
+  periodType String           // سالانه, میانی, سایر
+  label      String           // "۱۴۰۳ سالانه", "۱۴۰۳ میانی ۳"
+
+  factReports FactFinancialReport[]
+  @@unique([year, quarter])
+}
+
+model DimIndustry {
+  id       Int    @id @default(autoincrement())
+  name     String @unique
+  nameEn   String @default("")
+  sector   String @default("")
+  color    String @default("#38BDF8")
+
+  companies DimCompany[]
+}
+
+// ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+// STAGING AREA (منطقه موقت داده خام — مثل SSIS Data Flow Buffer)
+// ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+model StagingRaw {
+  id              Int      @id @default(autoincrement())
+  source          String                // codal, tsetmc, manual
+  symbol          String
+  companyName     String   @default("")
+  title           String   @default("")
+  letterCode      String   @default("")
+  tracingNo       Int      @default(0)
+  url             String   @default("")
+  excelUrl        String   @default("")
+  publishDateTime String   @default("")
+  rawContent      String   @default("")  // raw XML or JSON
+  isProcessed     Boolean  @default(false)
+  processError    String   @default("")
+  pipelineId      Int?                // which ETL pipeline processed this
+  fetchedAt       DateTime @default(now())
+  processedAt     DateTime?
+
+  pipeline        EtlPackage?  @relation(fields: [pipelineId], references: [id])
+}
+
+// ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+// FACT TABLE (جدول واقعی)
+// ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+model FactFinancialReport {
+  id              Int      @id @default(autoincrement())
+  companyId       Int
+  reportTypeId    Int
+  periodId        Int
+  tracingNo       Int
+  url             String
+  excelUrl        String   @default("")
+  publishDate     DateTime
+  isAudited       Boolean  @default(false)
+  isConsolidated  Boolean  @default(false)
+  attachmentCount Int      @default(0)
+  rawExtract      String   @default("")  // JSON of extracted financial figures
+  mlScore         Float    @default(0)   // ML health score 0-100
+  mlInsight       String   @default("")  // JSON of ML insights
+
+  company         DimCompany    @relation(fields: [companyId], references: [id])
+  reportType      DimReportType @relation(fields: [reportTypeId], references: [id])
+  period          DimPeriod     @relation(fields: [periodId], references: [id])
+
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  @@index([companyId])
+  @@index([reportTypeId])
+  @@index([periodId])
+  @@index([publishDate])
+}
+
+// ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+// ETL ENGINE (موتور ETL — مدل SSIS)
+// ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+model EtlPackage {
+  id          Int    @id @default(autoincrement())
+  name        String @unique
+  description String @default("")
+  // SSIS-like: Control Flow definition
+  config      String @default("{}")  // JSON: { steps: [...], connections: [...] }
+  isActive    Boolean @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  executions  EtlExecution[]
+  staging     StagingRaw[]
+}
+
+model EtlExecution {
+  id              Int       @id @default(autoincrement())
+  packageId       Int
+  status          String    @default("pending") // pending, running, success, failed, partial
+  phase           String    @default("")        // extract, transform, load
+  currentStep     String    @default("")
+  recordsExtracted  Int     @default(0)
+  recordsTransformed Int    @default(0)
+  recordsLoaded     Int     @default(0)
+  recordsError      Int     @default(0)
+  durationMs       Int      @default(0)
+  errorMessage     String   @default("")
+  log              String   @default("[]")  // JSON array of step logs
+  startedAt        DateTime @default(now())
+  finishedAt       DateTime?
+  companyId        Int?                   // null = all companies
+
+  package          EtlPackage @relation(fields: [packageId], references: [id])
+  company          DimCompany? @relation(fields: [companyId], references: [id])
+
+  @@index([packageId])
+  @@index([status])
+}
+
+// ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+// ML MODELS & PREDICTIONS
+// ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+model MlModel {
+  id          Int      @id @default(autoincrement())
+  name        String   @unique
+  version     String   @default("1.0")
+  type        String               // classification, regression, clustering, anomaly
+  description String   @default("")
+  config      String   @default("{}")  // JSON: model parameters
+  accuracy    Float    @default(0)
+  isActive    Boolean  @default(true)
+  trainedAt   DateTime?
+  createdAt   DateTime @default(now())
+
+  predictions MlPrediction[]
+}
+
+model MlPrediction {
+  id          Int      @id @default(autoincrement())
+  modelId     Int
+  companyId   Int
+  periodId    Int?
+  predictionType String  @default("")
+  result      String            // JSON: prediction results
+  confidence  Float    @default(0)
+  label       String   @default("")  // human-readable label
+  createdAt   DateTime @default(now())
+
+  model       MlModel   @relation(fields: [modelId], references: [id])
+}
+
+// ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+// LEGACY — keep for compatibility
+// ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+model CodalCache {
+  id          String   @id @default(cuid())
+  symbol      String
+  companyName String   @default("")
+  reportsJson String
+  totalRaw    Int      @default(0)
+  totalFinal  Int      @default(0)
+  crawlMethod String   @default("")
+  fetchedAt   DateTime @default(now())
+  @@unique([symbol])
+  @@index([symbol])
+}
+
+model ProxyConfig {
+  id        String    @id @default(cuid())
+  proxyUrl  String    @unique
+  isActive  Boolean   @default(true)
+  label     String    @default("")
+  testedAt  DateTime?
+  testOk    Boolean?
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
 }
 
 model User {
@@ -27,31 +243,6 @@ model Post {
   content   String?
   published Boolean  @default(false)
   authorId  String
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
-}
-
-model CodalCache {
-  id          String   @id @default(cuid())
-  symbol      String
-  companyName String   @default("")
-  reportsJson String   // JSON array of reports
-  totalRaw    Int      @default(0)
-  totalFinal  Int      @default(0)
-  crawlMethod String   @default("") // proxy | page_reader | web_search | direct
-  fetchedAt   DateTime @default(now())
-
-  @@unique([symbol])
-  @@index([symbol])
-}
-
-model ProxyConfig {
-  id        String   @id @default(cuid())
-  proxyUrl  String   @unique   // e.g. https://my-worker.example.workers.dev/?url=
-  isActive  Boolean  @default(true)
-  label     String   @default("") // e.g. "Cloudflare Worker"
-  testedAt  DateTime?
-  testOk    Boolean?
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 }
